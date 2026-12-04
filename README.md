@@ -1,24 +1,24 @@
 # Festival Voice Builder
 
-För några år sedan drömde jag om att bygga min egen talsyntes. Verktygen jag hittade krävde att jag skrev kod eller spelade in långa listor med särskilda meningar. Jag ville kunna börja med en vanlig ljudinspelning och göra resten i ett webbgränssnitt.
+A few years ago, I dreamed of building my own text-to-speech voice. The tools I found required me to write code or record long lists of specific sentences. I wanted to start with an ordinary audio recording and do the rest in a web interface.
 
-Det är idén bakom Festival Voice Builder. Du laddar upp en ljudfil, väljer **Build Voice** och tränar en eller flera varianter av rösten i inspelningen. Sedan skriver du en ny text i **Type & Talk** och lyssnar på hur varianterna låter.
+That is the idea behind Festival Voice Builder. Upload an audio file, choose **Build Voice**, and train one or more variants of the voice in the recording. Then enter new text in **Type & Talk** to hear how each variant sounds.
 
-## Kom igång i Windows
+## Getting started on Windows
 
-1. Välj **Code → Download ZIP** här på GitHub och packa upp hela ZIP-filen i en egen mapp på en lokal disk.
-2. Kör **`install.bat`**. Första installationen behöver internet och hämtar allt som behövs till mappen, inklusive Festival, NVIDIA Parakeet och den separata portabla NVDA-kopian. Om en hämtning avbryts kan du köra `install.bat` igen för att fortsätta.
-3. När installationen är klar kör du **`run.bat`**. Programmet öppnas i din vanliga webbläsare. Vid en ofullständig installation visar startfilen ett fel direkt och hänvisar till `install.bat`.
-4. Välj **New Voice**, ladda upp en inspelning och tryck på **Build Voice**. När bygget är klart kan du jämföra varianterna i **Type & Talk** och ladda ner ljudet som WAV.
+1. Select **Code → Download ZIP** on GitHub and extract the entire ZIP into its own folder on a local drive.
+2. Run **`install.bat`**. The first installation needs an internet connection and downloads the required components into that folder, including Festival, NVIDIA Parakeet, and a separate portable copy of NVDA. If a download is interrupted, run `install.bat` again to resume it.
+3. When installation is complete, run **`run.bat`** to open the app in your default browser. If installation is incomplete, the launcher immediately displays an error and asks you to run `install.bat`.
+4. Choose **New Voice**, upload a recording, and select **Build Voice**. After training, you can compare variants in **Type & Talk** and download the audio as WAV files.
 
-Programmet är avsett för Windows 11 och Windows 10 från version 2004, x64. Installationen har provkörts på Windows 11. Räkna med minst 15 GB ledigt för installationen och mer för större röstprojekt.
+The app is intended for Windows 11 and Windows 10 version 2004 or later, on x64. Installation was tested on Windows 11. Allow at least 15 GB of free space for installation and more for larger voice projects.
 
-## Röstvarianter och NVDA
+## Voice variants and NVDA
 
-Samma röstprojekt kan byggas med CLUNITS, Multisyn, Hybrid Unit Selection, Standard ClusterGen, Random Forest ClusterGen och HMM/HTS. Du kan välja mellan flera kvalitetsprofiler. Resultatet beror på inspelningen och metoden, så prova gärna samma text med olika varianter.
+You can train variants of the same voice project with CLUNITS, Multisyn, Hybrid Unit Selection, Standard ClusterGen, Random Forest ClusterGen, and HMM/HTS. Several quality profiles are available. Results depend on the recording and the training method. Compare variants using the same text to hear the differences.
 
-I **Voice Settings → Manage Variants** kan du aktivera färdiga varianter för **Festival Speech Synthesizer** i NVDA. Där väljer du röstprojekt under **Voice** och metod och kvalitetsprofil under **Variant**. **Delete Voice** i webbgränssnittet raderar projektet och dess varianter. Den [svenska användarguiden](STARTA-HAR.txt) visar hur du installerar tillägget från den portabla NVDA-kopian.
+Use **Voice Settings → Manage Variants** to enable completed variants for **Festival Speech Synthesizer** in NVDA. In NVDA, **Voice** selects the project and **Variant** selects the training method and quality profile. **Delete Voice** in the web interface removes the project and all its variants. The [quick-start guide](START-HERE.txt) explains how to install the add-on in the portable copy of NVDA.
 
-## Portabel installation
+## Portable installation
 
-Taligenkänning, träning och uppläsning körs lokalt efter installationen. Beroenden, modeller och röstprojekt ligger i programmappen. Stäng den portabla NVDA-kopian och kör `stop.bat` innan du flyttar eller tar bort mappen.
+Speech recognition, training, and synthesis run locally after installation. Dependencies, models, and voice projects are stored in the application folder. Close the portable copy of NVDA and run `stop.bat` before moving or deleting the folder.
