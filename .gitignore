@@ -1,0 +1,11 @@
+.runtime/
+.venv/
+data/
+dist/
+verification/
+__pycache__/
+*.pyc
+/FestivalSpeechSynthesizer.nvda-addon
+*.wav
+*.flac
+*.mp3

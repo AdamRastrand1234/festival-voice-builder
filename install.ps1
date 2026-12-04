@@ -1,0 +1,186 @@
+param([switch]$Unattended)
+
+$ErrorActionPreference = 'Stop'
+Set-Location -LiteralPath $PSScriptRoot
+$fvbRuntime = Join-Path $PSScriptRoot '.runtime'
+$UvVersion = '0.13.5'
+$UvHash = 'a38b8d1902b7cfbc76b423ba1bb456f623f42064cdc72628b6075b89afd1019a'
+$PythonVersion = '3.11.17'
+
+function Invoke-Checked([string]$Executable, [string[]]$Arguments) {
+    & $Executable @Arguments
+    if ($LASTEXITCODE -ne 0) {
+        throw "$Executable exited with code $LASTEXITCODE. Correct the reported error and run install.bat again."
+    }
+}
+
+function Get-ArchiveHash([string]$File, [string]$Kind = 'SHA256') {
+    $Algorithm = if ($Kind -eq 'SHA512') { [System.Security.Cryptography.SHA512]::Create() }
+                 else { [System.Security.Cryptography.SHA256]::Create() }
+    $Stream = [System.IO.File]::OpenRead($File)
+    try { return [System.BitConverter]::ToString($Algorithm.ComputeHash($Stream)).Replace('-', '').ToLowerInvariant() }
+    finally { $Stream.Dispose(); $Algorithm.Dispose() }
+}
+
+function Get-VerifiedDownload([string]$Address, [string]$File, [string]$Expected, [string]$HashAlgorithm = 'SHA256') {
+    if ((Test-Path -LiteralPath $File) -and (Get-ArchiveHash $File $HashAlgorithm) -ieq $Expected) { return }
+    $Staged = "$File.part"
+    if (-not (Test-Path -LiteralPath $Staged) -or (Get-ArchiveHash $Staged $HashAlgorithm) -ine $Expected) {
+        Invoke-Checked 'curl.exe' @('--fail', '--silent', '--location', '--retry', '3', '--show-error', '--output', $Staged, $Address)
+    }
+    if ((Get-ArchiveHash $Staged $HashAlgorithm) -ine $Expected) {
+        throw "The downloaded file did not match its published checksum: $File."
+    }
+    Move-Item -LiteralPath $Staged -Destination $File -Force
+}
+
+if (-not [Environment]::Is64BitOperatingSystem -or $env:PROCESSOR_ARCHITECTURE -notin @('AMD64', 'x86')) {
+    throw 'Festival Voice Builder requires Windows x64.'
+}
+if ([Environment]::OSVersion.Version.Build -lt 19041) {
+    throw 'Festival Voice Builder requires Windows 10 version 2004 or later, or Windows 11.'
+}
+if ($PSScriptRoot -notmatch '^[A-Za-z]:\\') {
+    throw 'Unpack the ZIP into a folder on a local Windows drive.'
+}
+New-Item -ItemType Directory -Force -Path $fvbRuntime | Out-Null
+$fvbDrive = [System.IO.DriveInfo]::new([System.IO.Path]::GetPathRoot($PSScriptRoot))
+$fvbVm = Join-Path $fvbRuntime 'vm'
+$fvbDownloads = Join-Path $fvbRuntime 'portable-downloads'
+$fvbTemp = Join-Path $fvbRuntime 'tmp'
+New-Item -ItemType Directory -Force -Path $fvbVm,$fvbDownloads,$fvbTemp | Out-Null
+if (-not (Test-Path -LiteralPath (Join-Path $fvbVm 'ready')) -and $fvbDrive.AvailableFreeSpace -lt 12GB) {
+    throw 'Free at least 12 GiB on the installation drive before preparing a new installation.'
+}
+$env:TEMP = $fvbTemp
+$env:TMP = $fvbTemp
+$env:PYTHONNOUSERSITE = '1'
+$env:PYTHONDONTWRITEBYTECODE = '1'
+$env:FVB_DATA = Join-Path $PSScriptRoot 'data'
+$env:HF_HOME = Join-Path $fvbRuntime 'huggingface'
+$env:TORCH_HOME = Join-Path $fvbRuntime 'torch-cache'
+$env:CUDA_CACHE_PATH = Join-Path $fvbRuntime 'cuda-cache'
+
+Write-Host 'Preparing the portable archive tools'
+$fvbSeven = Join-Path $fvbRuntime 'archive-tools'
+$Seven = Join-Path $fvbSeven '7z.exe'
+if (-not (Test-Path -LiteralPath $Seven)) {
+    $archive = Join-Path $fvbDownloads '7z2606-x64.exe'
+    Get-VerifiedDownload 'https://github.com/ip7z/7zip/releases/download/26.06/7z2606-x64.exe' $archive '9b697f65ecc2d9b0152f5ee96d72dde522a7827690349d9307935dacf40f42ec'
+    New-Item -ItemType Directory -Force -Path $fvbSeven | Out-Null
+    Invoke-Checked 'tar.exe' @('-xf', $archive, '-C', $fvbSeven, '7z.exe', '7z.dll', 'License.txt')
+}
+
+Write-Host 'Preparing the portable Linux engine'
+$fvbQemu = Join-Path $fvbVm 'qemu'
+if (-not (Test-Path -LiteralPath (Join-Path $fvbQemu 'qemu-system-x86_64.exe')) -or
+    -not (Test-Path -LiteralPath (Join-Path $fvbQemu 'qemu-img.exe')) -or
+    -not (Test-Path -LiteralPath (Join-Path $fvbQemu 'share\edk2-x86_64-code.fd'))) {
+    $archive = Join-Path $fvbDownloads 'qemu-w64-setup-20260811.exe'
+    Get-VerifiedDownload 'https://qemu.weilnetz.de/w64/2026/qemu-w64-setup-20260811.exe' $archive '5bcf9eed634e8575a37b74f445af41a2fe4106da512d0c30c368301d4c105037fdfab40a5287367a28a957624cddebbc8c07e16c88ab6634f554cdf3d16bf543' 'SHA512'
+    New-Item -ItemType Directory -Force -Path $fvbQemu | Out-Null
+    Invoke-Checked $Seven @('x', '-y', "-o$fvbQemu", $archive, 'qemu-system-x86_64.exe', 'qemu-img.exe', '*.dll',
+        'COPYING*', 'share\edk2-x86_64-code.fd', 'share\edk2-i386-vars.fd', 'share\edk2-licenses.txt',
+        'share\*.rom', 'share\*.bin', '-bso0', '-bsp0')
+}
+$UbuntuImage = 'ubuntu-24.04-minimal-cloudimg-amd64.img'
+$UbuntuOrigin = 'https://cloud-images.ubuntu.com/minimal/releases/noble/release'
+$base = Join-Path $fvbVm 'base.img'
+$baseChecksum = Join-Path $fvbVm 'base.sha256'
+if (Test-Path -LiteralPath $baseChecksum) {
+    $UbuntuHash = (Get-Content -LiteralPath $baseChecksum -Raw).Trim()
+    if ($UbuntuHash -notmatch '^[a-f0-9]{64}$' -or
+        -not (Test-Path -LiteralPath $base) -or (Get-ArchiveHash $base) -ine $UbuntuHash) {
+        throw 'The verified Ubuntu base image changed. Restore it from a backup before using its voice disk.'
+    }
+} else {
+    $checksums = Join-Path $fvbDownloads 'noble-minimal-SHA256SUMS'
+    Invoke-Checked 'curl.exe' @('--fail', '--silent', '--show-error', '--location', '--retry', '3',
+        '--output', $checksums, "$UbuntuOrigin/SHA256SUMS")
+    $pattern = '^([a-f0-9]{64})\s+\*?' + [regex]::Escape($UbuntuImage) + '$'
+    $verified = Select-String -LiteralPath $checksums -Pattern $pattern | Select-Object -First 1
+    if ($null -eq $verified) { throw 'The official Ubuntu image checksum could not be found.' }
+    $UbuntuHash = $verified.Matches[0].Groups[1].Value
+    if (Test-Path -LiteralPath (Join-Path $fvbVm 'disk.qcow2')) {
+        if (-not (Test-Path -LiteralPath $base) -or
+            (Get-ArchiveHash $base) -ine $UbuntuHash) {
+            throw 'The Ubuntu backing image for the existing voice disk could not be verified.'
+        }
+    } else {
+        Get-VerifiedDownload "$UbuntuOrigin/$UbuntuImage" $base $UbuntuHash
+    }
+    Set-Content -LiteralPath $baseChecksum -Value $UbuntuHash -Encoding ascii
+}
+
+Write-Host 'Preparing private Python tools'
+$UvHome = Join-Path $fvbRuntime 'uv'
+$Uv = Join-Path $UvHome 'uv.exe'
+if (-not (Test-Path -LiteralPath $Uv)) {
+    $UvZip = Join-Path $fvbRuntime 'uv-x64.zip'
+    Get-VerifiedDownload "https://github.com/astral-sh/uv/releases/download/$UvVersion/uv-x86_64-pc-windows-msvc.zip" $UvZip $UvHash
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    New-Item -ItemType Directory -Force -Path $UvHome | Out-Null
+    $Archive = [System.IO.Compression.ZipFile]::OpenRead($UvZip)
+    try {
+        $Entry = $Archive.Entries | Where-Object { $_.Name -eq 'uv.exe' } | Select-Object -First 1
+        if (-not $Entry) { throw 'The verified uv ZIP did not contain uv.exe.' }
+        [System.IO.Compression.ZipFileExtensions]::ExtractToFile($Entry, $Uv, $true)
+    } finally { $Archive.Dispose() }
+}
+if (-not (Test-Path -LiteralPath $Uv)) { throw 'The verified uv ZIP did not contain uv.exe.' }
+$env:UV_CACHE_DIR = Join-Path $fvbRuntime 'uv-cache'
+$env:UV_PYTHON_INSTALL_DIR = Join-Path $fvbRuntime 'python'
+$env:UV_PYTHON_BIN_DIR = Join-Path $fvbRuntime 'python-bin'
+$env:UV_PYTHON_PREFERENCE = 'only-managed'
+$env:UV_PYTHON_INSTALL_BIN = '0'
+$env:UV_NO_CONFIG = '1'
+foreach ($key in @('UV_INDEX','UV_DEFAULT_INDEX','UV_INDEX_URL','UV_EXTRA_INDEX_URL','UV_FIND_LINKS','UV_TORCH_BACKEND','VIRTUAL_ENV')) {
+    Remove-Item -LiteralPath "Env:$key" -ErrorAction SilentlyContinue
+}
+$Python = Join-Path $env:UV_PYTHON_INSTALL_DIR "cpython-$PythonVersion-windows-x86_64-none\python.exe"
+if (-not (Test-Path -LiteralPath $Python)) {
+    Invoke-Checked $Uv @('python', 'install', $PythonVersion, '--no-bin')
+}
+$Packages = Join-Path $fvbRuntime 'python-packages'
+$env:PYTHONPATH = $Packages
+
+$Backend = 'cpu'
+if (Get-Command nvidia-smi.exe -ErrorAction SilentlyContinue) {
+    $Driver = & nvidia-smi.exe --query-gpu=driver_version --format=csv,noheader,nounits 2>$null | Select-Object -First 1
+    if ($Driver -match '^\s*(\d+\.\d+)\s*$' -and [version]$Matches[1] -ge [version]'570.65') { $Backend = 'cu128' }
+}
+Write-Host "Installing the local transcription runtime ($Backend)"
+$env:UV_HTTP_TIMEOUT = '180'
+Invoke-Checked $Uv @('pip', 'install', '--python', $Python, '--target', $Packages, '--torch-backend', $Backend, '--link-mode', 'hardlink',
+    '--default-index', 'https://pypi.org/simple', '--requirements', (Join-Path $PSScriptRoot 'requirements.txt'))
+
+$env:HF_HUB_DISABLE_TELEMETRY = '1'
+Write-Host 'Verifying the complete official NVIDIA Parakeet TDT 0.6B v3 model'
+Invoke-Checked $Python @('-m', 'fvoice.install_model', (Join-Path $fvbRuntime 'parakeet-v3'))
+
+if (-not (Test-Path -LiteralPath (Join-Path $fvbVm 'ready'))) {
+    Write-Host 'Preparing Festival, FestVox, eSpeak NG and FFmpeg in the folder-local guest'
+    Invoke-Checked $Python @('-m', 'fvoice.guest', 'prepare')
+}
+
+Write-Host 'Preparing the separate portable NVDA copy'
+$fvbNvda = Join-Path $fvbRuntime 'nvda'
+$nvdaBin = Join-Path $fvbNvda 'bin'
+if (-not (Test-Path -LiteralPath (Join-Path $nvdaBin 'nvda_noUIAccess.exe'))) {
+    $archive = Join-Path $fvbDownloads 'nvda_2026.3.2.exe'
+    Get-VerifiedDownload 'https://download.nvaccess.org/releases/2026.3.2/nvda_2026.3.2.exe' $archive 'daf2abfe6f94ba4cb842d39f1a65224a6c6954ad1cb965332d554b70169bd13e'
+    $stage = Join-Path $fvbNvda 'extract'
+    New-Item -ItemType Directory -Force -Path $stage | Out-Null
+    Invoke-Checked $Seven @('x', '-y', "-o$stage", $archive, '$PLUGINSDIR\app\*', '-bso0', '-bsp0')
+    $payload = (Resolve-Path -LiteralPath (Join-Path $stage '$PLUGINSDIR\app')).Path
+    if (-not ($payload.StartsWith($fvbNvda + '\', [StringComparison]::OrdinalIgnoreCase) -and
+        $nvdaBin.StartsWith($fvbNvda + '\', [StringComparison]::OrdinalIgnoreCase))) {
+        throw 'Unexpected portable NVDA installation path.'
+    }
+    Move-Item -LiteralPath $payload -Destination $nvdaBin
+}
+
+Invoke-Checked $Python @('-m', 'fvoice.build_addon')
+Invoke-Checked $Python @('-m', 'fvoice.launcher', '--register-only')
+Invoke-Checked $Python @('-m', 'fvoice.launcher', '--check-install')
+Write-Host 'Installation finished. Use run.bat to open Festival Voice Builder.'

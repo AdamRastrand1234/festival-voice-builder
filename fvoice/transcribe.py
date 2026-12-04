@@ -1,0 +1,493 @@
+"""NVIDIA Parakeet TDT transcription with bounded audio windows and durable results."""
+
+import argparse
+from importlib.resources import files
+from itertools import chain, islice
+import json
+import os
+import re
+import tempfile
+import time
+from pathlib import Path
+
+MODEL_ID = "nvidia/parakeet-tdt-0.6b-v3"
+MODEL_REVISION = "541d1f99c6b0c3cd0b11a95167540bb8edefd82b"
+RATE = 22050
+ASR_RATE = 16000
+WINDOW_SECONDS = 20
+CONTEXT_SECONDS = 2
+LANGUAGES = "bg hr cs da nl en et fi fr de el hu it lv lt mt pl pt ro sk sl es sv ru uk".split()
+
+
+def write_json(path, value):
+    with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, prefix=path.name + ".",
+                                     suffix=".part", delete=False) as file:
+        temporary = Path(file.name)
+        json.dump(value, file, ensure_ascii=False)
+    try:
+        for attempt in range(5):
+            try:
+                os.replace(temporary, path)
+                return
+            except PermissionError:
+                if attempt == 4:
+                    raise
+                time.sleep(0.02)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def read_json(path):
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def progress(stage, done=None, total=None, **details):
+    print(json.dumps({"stage": stage, "done": done, "total": total, **details},
+                     ensure_ascii=True), flush=True)
+
+
+class Parakeet:
+    def __init__(self, directory, device):
+        import torch
+        from transformers import AutoModelForTDT, AutoProcessor
+
+        if not (directory / "model.safetensors").is_file():
+            raise RuntimeError(f"Install the official checkpoint for {MODEL_ID} first.")
+        if device == "auto":
+            device = "cuda" if torch.cuda.is_available() else "cpu"
+        if device == "cuda" and not torch.cuda.is_available():
+            raise RuntimeError("CUDA was requested but PyTorch cannot use an NVIDIA GPU.")
+        torch.set_num_threads(max(1, (os.cpu_count() or 2) - 1))
+        self.torch = torch
+        self.device = device
+        self.dtype = torch.float16 if device == "cuda" else torch.float32
+        self.processor = AutoProcessor.from_pretrained(directory, local_files_only=True)
+        self.model = AutoModelForTDT.from_pretrained(
+            directory, dtype=self.dtype, local_files_only=True, use_kernels=False
+        ).to(device).eval()
+
+    @property
+    def settings(self):
+        return {"model": MODEL_ID, "model_revision": MODEL_REVISION,
+                "device": self.device, "precision": str(self.dtype).split(".")[-1]}
+
+    def batch_size(self):
+        if self.device == "cpu":
+            return 1
+        free, _ = self.torch.cuda.mem_get_info()
+        return max(1, min(32, (free - 768 * 1024**2) // (224 * 1024**2)))
+
+    def decode(self, chunks):
+        from scipy.signal import resample_poly
+
+        arrays = [resample_poly(audio, 320, 441) for audio in chunks]
+        inputs = self.processor(arrays, sampling_rate=ASR_RATE, padding=True,
+                                return_tensors="pt").to(self.device, dtype=self.dtype)
+        with self.torch.inference_mode():
+            output = self.model.generate(**inputs, return_dict_in_generate=True)
+        texts, timestamps = self.processor.decode(
+            output.sequences.cpu(), durations=output.durations.cpu(), skip_special_tokens=True
+        )
+        return list(zip(texts, timestamps, strict=True))
+
+
+def words_from_tokens(tokens):
+    words = []
+    pending = None
+    for token in tokens:
+        written = token["text"].replace("▁", " ")
+        if written[:1].isspace() and pending:
+            words.append(pending)
+            pending = None
+        written = written.strip()
+        if not written:
+            continue
+        if pending is None:
+            pending = {"text": written, "start": token["start"], "end": token["end"],
+                       "tokens": [token]}
+        else:
+            pending["text"] += written
+            pending["end"] = max(pending["end"], token["end"])
+            pending["tokens"].append(token)
+    if pending:
+        words.append(pending)
+    return words
+
+
+def absolute_tokens(raw, offset, duration):
+    tokens = []
+    for item in raw:
+        start = float(item["start"])
+        end = float(item["end"])
+        if not (0 <= start <= end and start < duration):
+            continue
+        written = item.get("token", item.get("text", item.get("word")))
+        if not isinstance(written, str):
+            raise ValueError(f"Unsupported Parakeet timestamp text field: {list(item)}")
+        tokens.append({"text": written, "start": round(start + offset, 6),
+                       "end": round(min(end, duration) + offset, 6)})
+    return tokens
+
+
+def transcribe(source, output, model, batch, limit=None, report=progress, cancel=None):
+    import soundfile as sf
+
+    output.mkdir(parents=True, exist_ok=True)
+    began = time.monotonic()
+    with sf.SoundFile(str(source)) as audio:
+        if audio.samplerate != RATE or audio.channels != 1 or audio.subtype != "PCM_16":
+            raise ValueError("Transcription input must be prepared as 22050 Hz mono PCM16.")
+        frames = len(audio)
+        if limit is not None:
+            frames = min(frames, limit * RATE)
+        signature = {**model.settings, "frames": frames, "size": source.stat().st_size,
+                     "mtime_ns": source.stat().st_mtime_ns, "window_seconds": WINDOW_SECONDS,
+                     "context_seconds": CONTEXT_SECONDS}
+        signature_path = output / "asr.json"
+        if signature_path.is_file() and read_json(signature_path) != signature:
+            raise ValueError("The source or transcription settings changed. Start a new preparation.")
+        write_json(signature_path, signature)
+        stride = RATE * WINDOW_SECONDS
+        overlap = RATE * CONTEXT_SECONDS
+        count = (frames + stride - 1) // stride
+        pending = [index for index in range(count) if not window_path(output, index).is_file()]
+        complete = count - len(pending)
+        report("Transcribing with NVIDIA Parakeet", complete, count, **model.settings)
+        while pending:
+            if cancel:
+                cancel()
+            indexes = pending[:batch]
+            ranges = [(max(0, index * stride - overlap),
+                       min(frames, (index + 1) * stride + overlap)) for index in indexes]
+            chunks = []
+            for first, last in ranges:
+                audio.seek(first)
+                chunks.append(audio.read(last - first, dtype="float32"))
+            try:
+                predictions = model.decode(chunks)
+            except model.torch.OutOfMemoryError:
+                if batch == 1:
+                    raise
+                batch = max(1, batch // 2)
+                if model.device == "cuda":
+                    model.torch.cuda.empty_cache()
+                continue
+            for index, (first, last), (text, raw_times) in zip(indexes, ranges, predictions,
+                                                              strict=True):
+                tokens = absolute_tokens(raw_times, first / RATE, (last - first) / RATE)
+                if text.strip() and not tokens:
+                    raise RuntimeError("Parakeet decoded text without usable token timestamps.")
+                words = words_from_tokens(tokens)
+                write_json(window_path(output, index),
+                           {"index": index, "text": text, "words": words})
+                complete += 1
+            del pending[:len(indexes)]
+            report("Transcribing with NVIDIA Parakeet", complete, count,
+                   elapsed=round(time.monotonic() - began, 2), **model.settings)
+
+
+def window_path(output, index):
+    return output / f"window-{index:07d}.json"
+
+
+def read_words(output):
+    previous = None
+    for path in sorted(output.glob("window-*.json")):
+        window = read_json(path)
+        lower = window["index"] * WINDOW_SECONDS
+        upper = lower + WINDOW_SECONDS
+        for word in window["words"]:
+            midpoint = (word["start"] + word["end"]) / 2
+            if not lower <= midpoint < upper:
+                continue
+            if previous:
+                earlier = normalized_word(previous["text"])
+                current = normalized_word(word["text"])
+                if earlier == current and word["start"] < previous["end"]:
+                    continue
+                if word["end"] < previous["start"]:
+                    continue
+                yield previous
+            previous = word
+    if previous:
+        yield previous
+
+
+def normalized_word(text):
+    return re.sub(r"[^\w]", "", text.casefold())
+
+
+def proof_word_agreement(reference, recognized):
+    expected = re.findall(r"[^\W_]+", reference.casefold())
+    actual = re.findall(r"[^\W_]+", recognized.casefold())
+    previous = list(range(len(actual) + 1))
+    for row, word in enumerate(expected, 1):
+        current = [row]
+        for column, heard in enumerate(actual, 1):
+            current.append(min(current[-1] + 1, previous[column] + 1,
+                               previous[column - 1] + (word != heard)))
+        previous = current
+    return round(max(0, 1 - previous[-1] / max(1, len(expected))), 3)
+
+
+def check_speech(model, waveform, reference):
+    import soundfile as sf
+
+    with sf.SoundFile(str(waveform)) as audio:
+        if not 0 < len(audio) <= RATE * 30:
+            raise ValueError("The intelligibility check requires a speech sample under 30 seconds.")
+        recognized, _ = model.decode([audio.read(dtype="float32")])[0]
+    return {"recognized": recognized, "reference": reference, "agreement": proof_word_agreement(reference, recognized)}
+
+
+def group_words(words):
+    segment = []
+    for word in words:
+        if segment:
+            last = segment[-1]
+            duration = last["end"] - segment[0]["start"]
+            gap = word["start"] - last["end"]
+            ends_sentence = bool(re.search(r"[.!?…][\"”’»)]*$", last["text"]))
+            if (duration >= 13 or gap >= 0.60 or
+                    (duration >= 1.1 and ends_sentence) or (duration >= 7 and gap >= 0.18)):
+                yield segment
+                segment = []
+        segment.append(word)
+    if segment:
+        yield segment
+
+
+def identify_language(segments):
+    from langid.langid import LanguageIdentifier, model
+
+    identifier = LanguageIdentifier.from_modelstring(model, norm_probs=True)
+    identifier.set_languages(LANGUAGES)
+    words = " ".join(" ".join(word["text"] for word in segment) for segment in segments[:40])
+    return identifier.classify(words)[0]
+
+
+class VadProbabilities:
+    def __init__(self, values):
+        self.values = values
+
+    def reset_states(self):
+        self.remaining = iter(self.values)
+
+    def __call__(self, _audio, _rate):
+        return next(self.remaining)
+
+
+def vad_regions(signals, detector, device):
+    import numpy as np
+    from scipy.signal import resample_poly
+    from silero_vad import get_speech_timestamps
+    import torch
+
+    samples = [resample_poly(audio.astype(np.float32) / 32768, 320, 441) for audio in signals]
+    padded = np.zeros((len(samples), max(map(len, samples))), dtype=np.float32)
+    for row, signal in zip(padded, samples, strict=True):
+        row[:len(signal)] = signal
+    with torch.inference_mode():
+        probabilities = detector.audio_forward(torch.from_numpy(padded).to(device), ASR_RATE).cpu().numpy()
+    for signal, values in zip(samples, probabilities, strict=True):
+        regions = get_speech_timestamps(signal, VadProbabilities(values), sampling_rate=ASR_RATE,
+                                        threshold=0.35, min_speech_duration_ms=100,
+                                        min_silence_duration_ms=350, speech_pad_ms=120)
+        yield [(round(region["start"] * RATE / ASR_RATE), round(region["end"] * RATE / ASR_RATE))
+               for region in regions]
+
+
+def copy_clip(audio, destination, frame_count, cancel):
+    import numpy as np
+    import soundfile as sf
+
+    container = "RF64" if frame_count * 2 + 4096 >= 2 ** 32 else "WAV"
+    peak = 0
+    with sf.SoundFile(str(destination), "w", RATE, 1, subtype="PCM_16", format=container) as output:
+        remaining = frame_count
+        while remaining:
+            if cancel:
+                cancel()
+            block = audio.read(min(remaining, 30 * RATE), dtype="int16")
+            if not len(block):
+                raise ValueError("The original audio ended inside a training clip.")
+            peak = max(peak, int(np.max(np.abs(block.astype(np.int32)))))
+            output.write(block)
+            remaining -= len(block)
+    return peak >= 32
+
+
+def clip_checkpoint(destination, settings, wav_dir):
+    marker = destination / "preparation.json"
+    staging = destination / "clips.part"
+    if marker.is_file() and read_json(marker) != settings:
+        raise ValueError("The clip preparation settings changed. Choose a new preparation directory.")
+    if not marker.is_file():
+        staging.unlink(missing_ok=True)
+        write_json(marker, settings)
+    if not staging.is_file():
+        return 0, 0
+    valid_end = 0
+    count = 0
+    index = 0
+    with staging.open("r+b") as output:
+        while raw := output.readline():
+            if not raw.endswith(b"\n"):
+                break
+            try:
+                clip_id = json.loads(raw)["id"]
+            except (ValueError, KeyError, TypeError):
+                break
+            if not isinstance(clip_id, str) or not re.fullmatch(r"[a-z0-9-]+-\d{7,}", clip_id):
+                break
+            if not (wav_dir / (clip_id + ".wav")).is_file():
+                break
+            count += 1
+            index = int(clip_id.rsplit("-", 1)[1])
+            valid_end = output.tell()
+        output.truncate(valid_end)
+    return count, index
+
+
+def clip_windows(segments, frames, vad, resume_at):
+    last_end = 0
+    segment = next(segments)
+    for index, following in enumerate(chain(segments, [None])):
+        next_start = following[0]["start"] if following else frames / RATE
+        first = segment[0]["start"]
+        last = max(word["end"] for word in segment)
+        if vad:
+            start = max(first - 0.65, (last_end + first) / 2)
+            end = min(last + 0.65, (last + next_start) / 2)
+        else:
+            start = (last_end + first) / 2 if index else 0
+            end = (last + next_start) / 2 if following else frames / RATE
+        start_sample = max(0, round(start * RATE))
+        end_sample = min(frames, round(end * RATE))
+        if index >= resume_at and end_sample - start_sample >= RATE // 5:
+            yield index, first, last, start_sample, end_sample, segment
+        last_end = last
+        segment = following
+
+
+def clip_audio(audio, windows, detector, device, report, cancel):
+    if detector is None:
+        for window in windows:
+            if cancel:
+                cancel()
+            yield window, None
+        return
+    import torch
+
+    while batch := list(islice(windows, 40 if device == "cuda" else 20)):
+        if cancel:
+            cancel()
+        samples = []
+        for _, _, _, first, end, _ in batch:
+            audio.seek(first)
+            samples.append(audio.read(end - first, dtype="int16"))
+        try:
+            regions = list(vad_regions(samples, detector, device))
+        except torch.cuda.OutOfMemoryError:
+            if device != "cuda":
+                raise
+            device = "cpu"
+            detector = detector.to(device)
+            torch.cuda.empty_cache()
+            report("Continuing the voice activity detector on CPU after a GPU memory limit")
+            regions = list(vad_regions(samples, detector, device))
+        for window, data, speech in zip(batch, samples, regions, strict=True):
+            index, first, last, start_sample, end_sample, words = window
+            if speech:
+                start = max(0, min(speech[0][0], round((first - 0.19) * RATE) - start_sample))
+                end = min(len(data), max(speech[-1][1], round((last + 0.28) * RATE) - start_sample))
+                data = data[start:end]
+                end_sample = start_sample + end
+                start_sample += start
+            yield (index, first, last, start_sample, end_sample, words), data
+
+
+def prepare_clips(source, output, destination, source_id, language="auto", vad=True,
+                  report=progress, cancel=None):
+    import numpy as np
+    import soundfile as sf
+
+    settings = read_json(output / "asr.json")
+    segments = iter(group_words(read_words(output)))
+    opening = list(islice(segments, 40))
+    if not opening:
+        raise ValueError("The recognizer found no speech with valid timestamps.")
+    actual_language = identify_language(opening) if language == "auto" else language
+    segments = iter(chain(opening, segments))
+    wav_dir = destination / "wavs"
+    wav_dir.mkdir(parents=True, exist_ok=True)
+    detector = None
+    vad_device = "cpu"
+    if vad:
+        import torch
+        torch.set_num_threads(1)
+        if settings["device"] == "cuda" and torch.cuda.is_available():
+            vad_device = "cuda"
+        # PyTorch's native Windows path loader cannot open every Unicode filename.
+        with files("silero_vad.data").joinpath("silero_vad.jit").open("rb") as weights:
+            detector = torch.jit.load(weights, map_location="cpu").eval().to(vad_device)
+    clip_count, resume_at = clip_checkpoint(destination, {"asr": settings, "source_id": source_id,
+                                          "language": actual_language, "vad": vad}, wav_dir)
+    manifest_path = destination / "clips.jsonl"
+    with sf.SoundFile(str(source)) as audio, manifest_path.with_suffix(".part").open(
+            "a", encoding="utf-8") as manifest:
+        windows = clip_windows(segments, settings["frames"], vad, resume_at)
+        for window, samples in clip_audio(audio, windows, detector, vad_device, report, cancel):
+            if cancel:
+                cancel()
+            index, _, _, start_sample, end_sample, words = window
+            clip_id = f"{source_id}-{index + 1:07d}"
+            wave_path = wav_dir / f"{clip_id}.wav"
+            temporary = wave_path.with_suffix(".part")
+            if samples is None:
+                audio.seek(start_sample)
+                if not copy_clip(audio, temporary, end_sample - start_sample, cancel):
+                    temporary.unlink(missing_ok=True)
+                    continue
+            else:
+                if not len(samples) or np.max(np.abs(samples.astype(np.int32))) < 32:
+                    continue
+                sf.write(str(temporary), samples, RATE, format="WAV", subtype="PCM_16")
+            os.replace(temporary, wave_path)
+            manifest.write(json.dumps({"id": clip_id, "text": " ".join(w["text"] for w in words),
+                                       "source": source_id, "start_sample": start_sample,
+                                       "end_sample": end_sample, "words": words,
+                                       "language": actual_language}, ensure_ascii=False) + "\n")
+            clip_count += 1
+            if clip_count % 25 == 0:
+                manifest.flush()
+                report("Preparing training WAV files", end_sample, settings["frames"], clips=clip_count)
+    if not clip_count:
+        raise ValueError("No valid speech clips were produced.")
+    os.replace(manifest_path.with_suffix(".part"), manifest_path)
+    report("Speech clips saved", clip_count, clip_count, language=actual_language, vad=vad)
+    return actual_language
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("source", type=Path)
+    parser.add_argument("work", type=Path)
+    parser.add_argument("--model", type=Path, required=True)
+    parser.add_argument("--device", choices=("auto", "cpu", "cuda"), default="auto")
+    parser.add_argument("--batch", type=int, default=4)
+    parser.add_argument("--language", choices=["auto", *LANGUAGES], default="auto")
+    parser.add_argument("--limit", type=int)
+    parser.add_argument("--clips", type=Path)
+    parser.add_argument("--no-vad", action="store_true")
+    options = parser.parse_args()
+    model = Parakeet(options.model, options.device)
+    transcribe(options.source, options.work, model, options.batch if model.device == "cuda" else 1,
+               options.limit)
+    if options.clips:
+        prepare_clips(options.source, options.work, options.clips, "recording", options.language,
+                      not options.no_vad)
+
+
+if __name__ == "__main__":
+    main()

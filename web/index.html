@@ -1,0 +1,197 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Festival Voice Builder</title>
+  <link rel="stylesheet" href="/assets/style.css">
+  <script src="/assets/app.js" defer></script>
+</head>
+<body>
+  <a class="skip" href="#workspace">Skip to the workspace</a>
+  <header class="top">
+    <div class="wrap masthead">
+      <a class="brand" href="/" aria-label="Festival Voice Builder home">Festival<span> Voice Builder</span></a>
+      <button id="new-voice" class="primary" type="button">New Voice</button>
+    </div>
+  </header>
+  <main class="wrap" id="workspace" tabindex="-1">
+    <section class="intro" aria-labelledby="page-title">
+      <h1 id="page-title">Your voices</h1>
+      <div class="chooser">
+        <label for="voices">Voice project</label>
+        <select id="voices"><option value="">Choose a voice</option></select>
+        <button type="button" class="danger" id="delete" hidden>Delete Voice</button>
+      </div>
+    </section>
+    <p id="status" class="status" role="status" aria-live="polite" aria-atomic="true" hidden></p>
+    <p id="error" class="error" role="alert" hidden></p>
+    <section id="welcome" class="panel">
+      <h2>Start with a recording</h2>
+      <p>Create a voice to add audio, video or an LJSpeech dataset.</p>
+    </section>
+    <div id="voice-panel" hidden>
+      <section class="panel" aria-labelledby="source-title">
+        <h2 id="source-title">Training material</h2>
+        <div class="stack">
+          <label for="sources">Choose audio, video or LJSpeech ZIP files</label>
+          <input id="sources" type="file" multiple accept="audio/*,video/*,.wav,.flac,.mp3,.mov,.mp4,.mkv,.webm,.zip">
+          <progress id="upload-progress" aria-label="File upload progress" hidden></progress>
+          <span id="upload-text"></span>
+        </div>
+        <ul id="source-list" aria-label="Files in this voice project"></ul>
+        <details>
+          <summary>Preparation settings</summary>
+          <div class="form-grid">
+            <label for="language">Language</label><select id="language"></select>
+            <label for="device">Transcription device</label>
+            <select id="device"><option value="auto">Auto</option><option value="cuda">NVIDIA CUDA</option><option value="cpu">CPU</option></select>
+            <label for="vad">Voice activity detection</label>
+            <label class="check"><input type="checkbox" id="vad"> Trim detected silence around spoken clips</label>
+          </div>
+          <p id="model-info"></p>
+          <div class="stack">
+            <label class="check"><input type="checkbox" id="auto-export"> Save a transcript automatically after preparation</label>
+            <div class="folder" id="auto-folder-row" hidden>
+              <label for="auto-folder">Automatic transcript output folder</label>
+              <input id="auto-folder" type="text" autocomplete="off">
+              <button id="browse-auto" type="button">Choose Output Folder</button>
+              <label class="check"><input type="checkbox" id="auto-timestamps"> Include available timestamps</label>
+            </div>
+            <button type="button" id="save-settings">Save preparation settings</button>
+          </div>
+        </details>
+        <div class="actions">
+          <button type="button" class="primary" id="show-build">Build Voice</button>
+          <button type="button" id="prepare">Prepare Transcript</button>
+        </div>
+      </section>
+      <section class="panel" aria-labelledby="work-title">
+        <h2 id="work-title">Build status</h2>
+        <div id="jobs"><p>No builds started.</p></div>
+      </section>
+      <section class="panel" aria-labelledby="talk-title">
+        <h2 id="talk-title">Type &amp; Talk</h2>
+        <fieldset><legend>Variants to compare</legend><div class="choices" id="talk-variants"></div></fieldset>
+        <label class="block" for="talk-text">Text to speak</label>
+        <textarea id="talk-text" rows="7" maxlength="25000" spellcheck="true"></textarea>
+        <div class="actions"><button type="button" id="talk" class="primary">Synthesize</button></div>
+        <div id="samples"></div>
+      </section>
+      <section class="panel" aria-labelledby="manage-title">
+        <h2 id="manage-title">Voice Settings</h2>
+        <details id="transcript-details">
+          <summary>Review Transcript</summary>
+          <div class="actions">
+            <button type="button" id="open-transcript-export">Export Transcript</button>
+            <button type="button" id="open-dataset-export">Export LJSpeech Dataset</button>
+          </div>
+          <div id="transcript"></div>
+        </details>
+        <details id="variants-details">
+          <summary>Manage Variants</summary>
+          <div class="actions">
+            <button type="button" id="nvda-on">Enable All Ready Variants in NVDA</button>
+            <button type="button" id="nvda-off">Disable All Variants in NVDA</button>
+            <a href="/api/nvda/addon">Download Festival Speech Synthesizer add-on</a>
+          </div>
+          <div id="variants-table"></div>
+        </details>
+        <details id="unit-settings">
+          <summary>Audio Units</summary>
+          <p id="unit-status"></p>
+          <button type="button" id="unit-export">Export All Audio Units</button>
+          <details id="unit-listen">
+            <summary>Listen to Audio Units</summary>
+            <form id="unit-filter" class="actions">
+              <label for="unit-variant">Variant</label><select id="unit-variant"></select>
+              <label for="unit-phone">Phone or unit label</label><input id="unit-phone" autocomplete="off">
+              <button type="submit">Find units</button>
+            </form>
+            <div id="units"></div>
+          </details>
+        </details>
+        <details>
+          <summary>Project management</summary>
+          <div class="actions">
+            <label for="rename">Voice name</label><input id="rename" type="text" maxlength="120">
+            <button type="button" id="rename-save">Rename Voice</button>
+          </div>
+        </details>
+      </section>
+    </div>
+    <details class="panel" id="htk-settings">
+      <summary>Cambridge HTK</summary>
+      <p>For licensed HTK acoustic tools, download the Cambridge HTK 3.4.1 Linux/Unix source archive.</p>
+      <p><a href="https://htk.eng.cam.ac.uk/register.shtml" target="_blank" rel="noopener noreferrer">Read the HTK license and register</a>
+        · <a href="https://htk.eng.cam.ac.uk/download.shtml" target="_blank" rel="noopener noreferrer">Download from Cambridge</a></p>
+      <form class="stack" id="htk-form">
+        <label for="htk-file">HTK 3.4.1 source archive</label>
+        <input id="htk-file" type="file" accept=".tar.gz,.tgz,.tar" required>
+        <label class="check"><input id="htk-license" type="checkbox" required> I downloaded this archive under Cambridge's HTK license.</label>
+        <button id="htk-import" type="submit">Import and install HTK</button>
+      </form>
+      <p id="htk-status" role="status" aria-live="polite"></p>
+      <div class="actions">
+        <button id="htk-resume" type="button" hidden>Resume HTK installation</button>
+        <button id="htk-cancel" type="button" hidden>Cancel HTK import</button>
+      </div>
+      <pre class="error" id="htk-error" tabindex="0" hidden></pre>
+    </details>
+  </main>
+  <dialog id="create-dialog" aria-labelledby="create-title">
+    <form id="create-form">
+      <h2 id="create-title">New Voice</h2>
+      <label class="block" for="voice-name">Voice name</label>
+      <input id="voice-name" required maxlength="120" autocomplete="off" autofocus>
+      <div class="actions"><button class="primary" type="submit">Create Voice</button><button type="button" data-close>Cancel</button></div>
+    </form>
+  </dialog>
+  <dialog id="build-dialog" aria-labelledby="build-title">
+    <form id="build-form">
+      <h2 id="build-title">Build Voice</h2>
+      <div class="actions">
+        <button type="button" id="all-methods">Build All Methods</button>
+        <button type="button" id="all-variants">Build All Variants</button>
+        <button type="button" id="clear-methods">Clear selection</button>
+      </div>
+      <div id="models"></div>
+      <details>
+        <summary>Saved combinations</summary>
+        <div class="actions"><label for="preset">Combination</label><select id="preset"></select><button type="button" id="load-preset">Load</button></div>
+        <div class="actions"><label for="preset-name">Save current combination as</label><input id="preset-name" maxlength="120"><button type="button" id="save-preset">Save</button></div>
+      </details>
+      <p id="build-selection" aria-live="polite"></p>
+      <p id="build-resources"></p>
+      <div class="actions"><button type="submit" class="primary">Start Build</button><button type="button" data-close>Cancel</button></div>
+    </form>
+  </dialog>
+  <dialog id="export-dialog" aria-labelledby="export-title">
+    <form id="export-form">
+      <h2 id="export-title">Export Transcript</h2>
+      <fieldset id="export-types">
+        <legend>Transcript format</legend>
+        <label class="check"><input name="transcript-format" type="radio" value="plain" checked> Plain Text (.txt)</label>
+        <label class="check"><input name="transcript-format" type="radio" value="timed"> Text with Timestamps (.txt)</label>
+      </fieldset>
+      <fieldset id="timestamp-levels" hidden>
+        <legend>Include available timestamps</legend>
+        <label class="check"><input type="checkbox" value="segment" checked> Segment</label>
+        <label class="check"><input type="checkbox" value="word" checked> Word</label>
+        <label class="check"><input type="checkbox" value="token" checked> Token</label>
+        <label class="check"><input type="checkbox" value="phone" checked> Phonetic alignment</label>
+      </fieldset>
+      <label class="block" for="destination">Output folder</label><input id="destination" required autocomplete="off">
+      <div class="actions"><button type="button" id="browse">Choose Output Folder</button></div>
+      <div class="actions"><button type="submit" class="primary">Export</button><button type="button" data-close>Cancel</button></div>
+    </form>
+  </dialog>
+  <dialog id="confirm-dialog" aria-labelledby="confirm-title" aria-describedby="confirm-text">
+    <form id="confirm-form">
+      <h2 id="confirm-title">Confirm change</h2><p id="confirm-text"></p>
+      <div id="confirm-entry" hidden><label class="block" for="confirm-name">Enter the exact voice name</label><input id="confirm-name" autocomplete="off"></div>
+      <div class="actions"><button type="submit" class="danger">Confirm</button><button type="button" data-close autofocus>Cancel</button></div>
+    </form>
+  </dialog>
+</body>
+</html>

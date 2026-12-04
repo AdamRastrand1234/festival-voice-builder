@@ -1,0 +1,50 @@
+Festival Voice Builder
+
+The source in this package is covered by LICENSE. Third-party components retain their own licenses. The installation fetches components from their respective publishers or signed package repositories. The distribution ZIP contains no third-party model weights, licensed HTK code, or recording from a user.
+
+Festival and Edinburgh Speech Tools
+University of Edinburgh and other contributors. BSD-style license from the Festival and Speech Tools distributions.
+https://github.com/festvox/festival
+https://github.com/festvox/speech_tools
+
+FestVox
+Carnegie Mellon University, University of Edinburgh and respective authors. The installer uses a pinned source revision and preserves its license and source notices. Local build edits are marked in provision.sh and engine/voice.py.
+https://github.com/festvox/festvox
+
+hts_engine API
+Copyright Nagoya Institute of Technology and Tokyo Institute of Technology. Modified BSD license. The separate Ubuntu package includes its copyright file. The project generates trained HTS voice data and invokes the package's hts_engine program.
+https://hts-engine.sourceforge.net/readme_hts_engine_API.php
+
+eSpeak NG
+GPL-3.0-or-later. The distribution's engine supplies phonetic and pronunciation resources.
+https://github.com/espeak-ng/espeak-ng
+
+NVIDIA Parakeet TDT 0.6B v3
+NVIDIA, Creative Commons Attribution 4.0 International. The installation uses model revision 541d1f99c6b0c3cd0b11a95167540bb8edefd82b.
+https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3
+https://creativecommons.org/licenses/by/4.0/
+
+Silero VAD
+Silero team, MIT.
+https://github.com/snakers4/silero-vad
+
+Local runtimes and Python packages
+The installer uses Canonical's verified Ubuntu 24.04 minimal cloud image and signed Ubuntu package archives, the publisher's checked uv release, and the package indexes configured in install.ps1. Each installed distribution retains its license and metadata. Exact direct Python dependencies are listed in requirements.txt.
+https://cloud-images.ubuntu.com/minimal/releases/noble/release/
+https://github.com/astral-sh/uv
+https://pypi.org/
+https://pytorch.org/
+
+QEMU, 7-Zip and the separate portable NVDA copy
+QEMU uses the Windows build from the distributor linked by the QEMU project. The installer extracts the checked archives locally and keeps their license documentation. NVDA is from the signed NV Access distribution.
+https://www.qemu.org/download/
+https://www.7-zip.org/
+https://www.nvaccess.org/
+
+HTK
+Cambridge University distributes HTK after registration under a separate license.
+https://htk.eng.cam.ac.uk/register.shtml
+
+Hybrid unit-selection method
+The implementation was informed by the context-dependent acoustic targets and spectral joining described in A. Espic, J. Yamagishi and S. King, CSTR's System for the Blizzard Challenge 2018. Festival Voice Builder uses its own acoustic model, recorded unit database and spectral overlap implementation.
+https://www.isca-archive.org/blizzard_2018/espic18_blizzard.html

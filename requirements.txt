@@ -1,0 +1,14 @@
+fastapi==0.116.1
+uvicorn==0.35.0
+numpy==2.2.6
+scipy==1.16.1
+soundfile==0.13.1
+langid==1.1.6
+silero-vad==6.2.0
+transformers==5.26.0
+huggingface-hub==2.5.0
+tokenizers==0.23.3
+torch==2.10.0
+torchaudio==2.10.0
+paramiko==4.0.0
+pycdlib==1.14.0
