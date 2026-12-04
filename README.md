@@ -7,7 +7,7 @@ Det är idén bakom Festival Voice Builder. Du laddar upp en ljudfil, väljer **
 ## Kom igång i Windows
 
 1. Välj **Code → Download ZIP** här på GitHub och packa upp hela ZIP-filen i en egen mapp på en lokal disk.
-2. Kör **`install.bat`**. Första installationen behöver internet och hämtar allt som behövs till mappen, inklusive Festival, NVIDIA Parakeet och den separata portabla NVDA-kopian.
+2. Kör **`install.bat`**. Första installationen behöver internet och hämtar allt som behövs till mappen, inklusive Festival, NVIDIA Parakeet och den separata portabla NVDA-kopian. Om en hämtning avbryts kan du köra `install.bat` igen för att fortsätta.
 3. När installationen är klar kör du **`run.bat`**. Programmet öppnas i din vanliga webbläsare. Vid en ofullständig installation visar startfilen ett fel direkt och hänvisar till `install.bat`.
 4. Välj **New Voice**, ladda upp en inspelning och tryck på **Build Voice**. När bygget är klart kan du jämföra varianterna i **Type & Talk** och ladda ner ljudet som WAV.
 

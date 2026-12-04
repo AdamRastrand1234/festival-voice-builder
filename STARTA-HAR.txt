@@ -1,7 +1,7 @@
 FESTIVAL VOICE BUILDER
 
 1. På GitHub väljer du Code och sedan Download ZIP. Packa upp hela ZIP-filen i en egen mapp på en lokal Windowsdisk.
-2. Kör install.bat. Första gången hämtas program och modeller från officiella källor. Alla komponenter sparas i mappen du packade upp. Första installationen behöver internet.
+2. Kör install.bat. Första gången hämtas program och modeller från officiella källor. Alla komponenter sparas i mappen du packade upp. Första installationen behöver internet. Om en hämtning avbryts kan du köra install.bat igen för att fortsätta.
 3. När installationen är klar kör du run.bat för att öppna Festival Voice Builder i din vanliga webbläsare. Vid en ofullständig installation visar run.bat ett fel direkt och hänvisar till install.bat. Samma startfil kan användas igen om fliken stängs.
 
 FLYTTA ELLER TA BORT PROGRAMMET

@@ -25,11 +25,30 @@ function Get-ArchiveHash([string]$File, [string]$Kind = 'SHA256') {
 function Get-VerifiedDownload([string]$Address, [string]$File, [string]$Expected, [string]$HashAlgorithm = 'SHA256') {
     if ((Test-Path -LiteralPath $File) -and (Get-ArchiveHash $File $HashAlgorithm) -ieq $Expected) { return }
     $Staged = "$File.part"
-    if (-not (Test-Path -LiteralPath $Staged) -or (Get-ArchiveHash $Staged $HashAlgorithm) -ine $Expected) {
-        Invoke-Checked 'curl.exe' @('--fail', '--silent', '--location', '--retry', '3', '--show-error', '--output', $Staged, $Address)
+    $Verified = (Test-Path -LiteralPath $Staged) -and (Get-ArchiveHash $Staged $HashAlgorithm) -ieq $Expected
+    for ($Attempt = 0; -not $Verified -and $Attempt -lt 6; $Attempt++) {
+        $Offset = if (Test-Path -LiteralPath $Staged) { (Get-Item -LiteralPath $Staged).Length } else { 0 }
+        $CurlArgs = @('--fail', '--silent', '--location', '--show-error', '--connect-timeout', '15',
+            '--speed-limit', '4096', '--speed-time', '35', '--max-time', '240', '--output', $Staged)
+        if ($Offset -gt 0) {
+            Write-Host "Resuming $([System.IO.Path]::GetFileName($File)) at byte $Offset."
+            $CurlArgs += @('--continue-at', '-')
+        }
+        & 'curl.exe' @CurlArgs $Address
+        $Status = $LASTEXITCODE
+        if ($Status -eq 0) {
+            $Verified = (Get-ArchiveHash $Staged $HashAlgorithm) -ieq $Expected
+            if (-not $Verified) {
+                if ($Offset -eq 0) { throw "The downloaded file did not match its published checksum: $File." }
+                Remove-Item -LiteralPath $Staged
+            }
+        } elseif ($Offset -gt 0 -and $Status -in @(33, 36)) {
+            Remove-Item -LiteralPath $Staged
+        }
+        if (-not $Verified -and $Attempt -lt 5) { Start-Sleep -Seconds ([Math]::Min(2 * ($Attempt + 1), 8)) }
     }
-    if ((Get-ArchiveHash $Staged $HashAlgorithm) -ine $Expected) {
-        throw "The downloaded file did not match its published checksum: $File."
+    if (-not $Verified) {
+        throw "The download could not be completed and verified: $File. Run install.bat again to resume."
     }
     Move-Item -LiteralPath $Staged -Destination $File -Force
 }
