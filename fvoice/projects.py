@@ -16,14 +16,15 @@ from .media import (ENGINE, FORMATS, RUNTIME, audio_conversion, engine_command, 
 from .transcribe import (LANGUAGES, MODEL_REVISION, RATE, Parakeet, check_speech, identify_language,
                          prepare_clips, read_json, transcribe, write_json)
 
-QUALITY = {"basic": "Fast / Basic", "standard": "Standard", "high": "High Quality", "maximum": "Maximum Quality"}
+MAXIMUM_PROFILE = "maximum"
+QUALITY = {"basic": "Fast / Basic", "standard": "Standard", "high": "High Quality", MAXIMUM_PROFILE: "Maximum Quality"}
 METHODS = {
     "clunits": {"name": "CLUNITS / Cluster Unit Selection", "family": "Unit Selection", "units": True},
     "multisyn": {"name": "Multisyn Unit Selection", "family": "Unit Selection", "units": True},
     "hybrid": {"name": "Hybrid Unit Selection", "family": "Unit Selection", "units": True},
     "cluster": {"name": "Standard ClusterGen", "family": "ClusterGen", "units": False},
     "cluster-rf": {"name": "Random Forest ClusterGen", "family": "ClusterGen", "units": False},
-    "hts": {"name": "HMM / HTS", "family": "HMM / HTS", "units": False, "recommended": "maximum"},
+    "hts": {"name": "HMM / HTS", "family": "HMM / HTS", "units": False},
 }
 LANGUAGE_CHECKS = {
     "bg": "Сега започваме. Това е ново изречение, което можете да чуете.",
@@ -81,10 +82,15 @@ def check_id(value):
     return value
 
 
-def variant_key(method, quality):
-    if method not in METHODS or quality not in QUALITY:
-        raise ValueError("Choose a known method and quality profile.")
-    return f"{method}/{quality}"
+def build_variant_keys(selections):
+    keys = {}
+    for selection in selections:
+        # Older combinations and queued jobs store method/profile keys.
+        method = selection.partition("/")[0] if isinstance(selection, str) else None
+        if method not in METHODS:
+            raise ValueError("Choose a known training method.")
+        keys[f"{method}/{MAXIMUM_PROFILE}"] = None
+    return list(keys)
 
 
 def file_label(text):
@@ -410,6 +416,8 @@ class Projects:
         return current
 
     def build(self, project, variants, check, report, force=(), job_id=None):
+        variants = build_variant_keys(variants)
+        force = set(build_variant_keys(force))
         project = self.prepare(project, check, report)
         data = project["prepared"]
         directory = Path(data["directory"])
@@ -424,7 +432,7 @@ class Projects:
             if key not in force and old and old["state"] in {"ready", "review"} and old["engine_id"] == data["engine_id"]:
                 (completed if old["state"] == "ready" else review).append(key)
                 continue
-            label = f"{METHODS[method]['name']} · {QUALITY[quality]}"
+            label = METHODS[method]["name"]
             report(f"Training {label}", index - 1, len(variants), variant=key)
             variant = {"state": "running", "engine_id": data["engine_id"], "method": method,
                        "profile": quality, "language": data["language"], "installed": bool(old and old.get("installed"))}
@@ -572,9 +580,9 @@ def refresh_nvda(projects):
         for key, variant in project["variants"].items():
             if variant["state"] != "ready" or not variant["installed"]:
                 continue
-            method = METHODS[variant["method"]]["name"]
-            quality = QUALITY[variant["profile"]]
-            choice = f"{method} / {quality}"
+            choice = METHODS[variant["method"]]["name"]
+            if variant["profile"] != MAXIMUM_PROFILE:
+                choice = f"{choice} ({QUALITY[variant['profile']]})"
             installed[f"{project['id']}/{key}"] = {
                 "name": f"{project['name']} — {choice}", "voice_name": project["name"],
                 "variant_name": choice, "language": variant["language"], "default": key == project["default"],

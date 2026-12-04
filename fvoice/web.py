@@ -19,8 +19,9 @@ from fastapi.staticfiles import StaticFiles
 from .jobs import Jobs
 from .media import DATA, ROOT, engine_command, linux_path, store_output_folder
 from .nvda_stream import realtime
-from .projects import (DEFAULT_MODEL, METHODS, QUALITY, Projects, check_id, entries, file_label,
-                       new_id, prepared_wavs, refresh_nvda, run_engine, variant_args, variant_key)
+from .projects import (DEFAULT_MODEL, MAXIMUM_PROFILE, METHODS, QUALITY, Projects, build_variant_keys,
+                       check_id, entries, file_label, new_id, prepared_wavs, refresh_nvda, run_engine,
+                       variant_args)
 from .transcribe import LANGUAGES, MODEL_ID, read_json, write_json
 
 PAGES = ROOT / "web"
@@ -144,7 +145,8 @@ def interface():
 
 @app.get("/api/session")
 def session():
-    return {"app": "Festival Voice Builder", "token": TOKEN, "methods": METHODS, "quality": QUALITY,
+    return {"app": "Festival Voice Builder", "token": TOKEN, "methods": METHODS,
+            "legacyQualityLabels": {key: label for key, label in QUALITY.items() if key != MAXIMUM_PROFILE},
             "languages": LANGUAGES, "model": MODEL_ID, "asrAvailable": (DEFAULT_MODEL / "model.safetensors").is_file(),
             "free": shutil.disk_usage(DATA).free, "uploadChunk": CHUNK}
 
@@ -274,17 +276,15 @@ def queue_work(id_: str, body: dict):
     action = body.get("action")
     settings = {"revision": project["revision"]}
     if action == "build":
-        variants = []
-        for item in body.get("variants", []):
-            key = variant_key(item.get("method"), item.get("profile"))
-            if reason := METHODS[item["method"]].get("blocked"):
-                raise ValueError(reason)
-            if key not in variants:
-                variants.append(key)
+        variants = build_variant_keys(item.get("method") for item in body.get("variants", []))
         if not variants:
-            raise ValueError("Select one or more available training variants.")
+            raise ValueError("Select one or more available training methods.")
+        for key in variants:
+            if reason := METHODS[key.partition("/")[0]].get("blocked"):
+                raise ValueError(reason)
+        retrain = set(build_variant_keys(body.get("retrain", [])))
         settings["variants"] = variants
-        settings["retrain"] = [key for key in body.get("retrain", []) if key in variants]
+        settings["retrain"] = [key for key in variants if key in retrain]
     elif action in {"export", "units"}:
         folder = Path(body.get("folder") or "")
         if not folder.is_absolute() or not folder.is_dir():
@@ -372,11 +372,10 @@ def manage_variant(id_: str, body: dict):
     key = body.get("variant")
     if operation == "preset":
         name = projects.name(body.get("name"))
-        values = body.get("variants", [])
-        keys = [variant_key(*item.split("/", 1)) for item in values if isinstance(item, str) and "/" in item]
+        keys = build_variant_keys(body.get("variants", []))
         if not keys:
-            raise ValueError("Choose variants for the saved combination.")
-        project["presets"][name] = list(dict.fromkeys(keys))
+            raise ValueError("Choose training methods for the saved combination.")
+        project["presets"][name] = keys
     elif operation == "nvda-all":
         for variant in project["variants"].values():
             if variant["state"] == "ready":

@@ -150,12 +150,15 @@
   <dialog id="build-dialog" aria-labelledby="build-title">
     <form id="build-form">
       <h2 id="build-title">Build Voice</h2>
+      <p>All methods use Maximum Quality.</p>
       <div class="actions">
         <button type="button" id="all-methods">Build All Methods</button>
-        <button type="button" id="all-variants">Build All Variants</button>
         <button type="button" id="clear-methods">Clear selection</button>
       </div>
-      <div id="models"></div>
+      <fieldset>
+        <legend>Training methods</legend>
+        <div id="models"></div>
+      </fieldset>
       <details>
         <summary>Saved combinations</summary>
         <div class="actions"><label for="preset">Combination</label><select id="preset"></select><button type="button" id="load-preset">Load</button></div>

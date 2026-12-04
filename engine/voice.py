@@ -734,7 +734,7 @@ def command_line():
         command = commands.add_parser(name)
         command.add_argument("voice")
         command.add_argument("method", choices=("clunits", "multisyn", "hybrid", "cluster", "cluster-rf", "hts"))
-        command.add_argument("profile", choices=CLUNIT_PROFILES)
+        command.add_argument("profile", choices=("maximum",) if name == "train" else CLUNIT_PROFILES)
         command.add_argument("--generation")
         if name == "train":
             command.add_argument("language")

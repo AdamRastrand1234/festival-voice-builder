@@ -10,7 +10,7 @@ Close the portable copy of NVDA if it is running. Run stop.bat and close the app
 
 CREATING A VOICE
 
-Choose New Voice and name your project. Add one or more audio or video files, or an LJSpeech archive. Select Build Voice and choose your training methods and quality profiles. Build All Methods selects one high-quality profile per method. Build All Variants selects every profile. You can train multiple variants on the same material.
+Choose New Voice and name your project. Add one or more audio or video files, or an LJSpeech archive. Select Build Voice and choose the training methods you want. Build All Methods selects every method. Each method trains one variant at Maximum Quality. Saved combinations select their methods once each.
 
 Use Prepare Transcript to prepare the text before training. In Transcript, you can correct the text and export it with or without timestamps. Enter an existing absolute path in Choose Output Folder or select Browse. Preparation Settings includes voice activity detection (VAD), language selection, and a choice of CUDA or CPU.
 
@@ -20,7 +20,7 @@ Audio Units is collapsed by default in Voice Settings. Export All Audio Units sa
 
 NVDA
 
-Run run-nvda.bat to open the app's separate portable copy of NVDA. In that copy, open the Add-on Store and use Install from external source to select FestivalSpeechSynthesizer.nvda-addon. Follow NVDA's security prompts. Enable the variants you want from Voice Settings, then select Festival Speech Synthesizer in NVDA's speech settings. Voice selects your project. Variant selects the training method and quality profile for that voice. Rate, Pitch, and Volume control speech speed, pitch, and volume. These controls are also available in NVDA's Synth Settings Ring.
+Run run-nvda.bat to open the app's separate portable copy of NVDA. In that copy, open the Add-on Store and use Install from external source to select FestivalSpeechSynthesizer.nvda-addon. Follow NVDA's security prompts. Enable the variants you want from Voice Settings, then select Festival Speech Synthesizer in NVDA's speech settings. Voice selects your project. Variant selects the trained model by method. Models trained with earlier quality settings show their original quality label. Rate, Pitch, and Volume control speech speed, pitch, and volume. These controls are also available in NVDA's Synth Settings Ring.
 
 The portable copy uses its own profile in the app folder. When you launch it on the same desktop, it takes over from an active NVDA session. If the profile already uses Festival, the launcher loads the selected model before opening portable NVDA. The first engine start and the first load of a model take longer than speaking with a model that is already loaded. The add-on can start the local service with the browser closed. Install the add-on and enable the voice once to use it offline.
 

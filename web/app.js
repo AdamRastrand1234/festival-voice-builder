@@ -71,7 +71,9 @@ async function api(path, method = "GET", body = undefined, headers = {}) {
 function base() { return `/api/voices/${sessionState.project.id}`; }
 function labelOf(key) {
   const [method, quality] = key.split("/");
-  return `${sessionState.methods[method].name} · ${sessionState.quality[quality]}`;
+  const name = sessionState.methods[method].name;
+  const legacyQuality = sessionState.legacyQualityLabels[quality];
+  return legacyQuality ? `${name} (${legacyQuality})` : name;
 }
 
 async function updateVoices(selected) {
@@ -276,7 +278,7 @@ function renderVariants(data) {
           false, () => manage("confirm-listening", key, { confirm: true }))));
       actions.append(listening);
     }
-    actions.append(button(`Rebuild ${labelOf(key)}`, () => openBuild([key])),
+    actions.append(button(`Rebuild ${labelOf(key)}`, () => openBuild([voice.method])),
       button(`Remove ${labelOf(key)}`, () => askConfirm("Remove variant", `Remove ${labelOf(key)} from this voice?`,
         false, () => manage("delete", key, { confirm: true }))));
     row.append(name, state, actions);
@@ -344,44 +346,16 @@ async function saveSettings() {
 
 function openBuild(selection = []) {
   sessionState.retrain = selection;
-  const families = new Map();
+  const controls = [];
   for (const [method, metadata] of Object.entries(sessionState.methods)) {
-    if (!families.has(metadata.family)) families.set(metadata.family, []);
-    families.get(metadata.family).push([method, metadata]);
+    const choice = check(method, metadata.name, selection.includes(method));
+    const input = choice.firstChild;
+    input.disabled = Boolean(metadata.blocked);
+    input.addEventListener("change", updateBuildSelection);
+    controls.push(choice);
+    if (metadata.blocked) controls.push(node("p", metadata.blocked));
   }
-  const containers = [];
-  for (const [name, methods] of families) {
-    const group = node("details");
-    group.open = name !== "HMM / HTS";
-    group.append(node("summary", name));
-    const groupAll = check(name, `Select all variants in ${name}`);
-    const groupToggle = groupAll.firstChild;
-    const choices = [];
-    for (const [method, metadata] of methods) {
-      const sub = node("details");
-      sub.open = !metadata.blocked;
-      sub.append(node("summary", metadata.name + (metadata.blocked ? " · Blocked" : "")));
-      if (metadata.blocked) sub.append(node("p", metadata.blocked));
-      else {
-        for (const [profile, label] of Object.entries(sessionState.quality)) {
-          const value = `${method}/${profile}`;
-          const choice = check(value, label, selection.includes(value));
-          choice.firstChild.dataset.variant = value;
-          choice.firstChild.setAttribute("aria-label", `${metadata.name} · ${label}`);
-          choice.firstChild.addEventListener("change", updateBuildSelection);
-          choices.push(choice.firstChild);
-          sub.append(choice);
-        }
-      }
-      group.append(sub);
-    }
-    groupToggle.disabled = !choices.length;
-    groupToggle.dataset.group = "";
-    groupToggle.addEventListener("change", () => { choices.forEach((choice) => { choice.checked = groupToggle.checked; }); updateBuildSelection(); });
-    group.insertBefore(groupAll, group.children[1]);
-    containers.push(group);
-  }
-  $("models").replaceChildren(...containers);
+  $("models").replaceChildren(...controls);
   $("preset").replaceChildren(option("", "Choose a saved combination"),
     ...Object.keys(sessionState.project.presets).map((name) => option(name, name)));
   const complete = sessionState.project.sources.filter((source) => source.complete);
@@ -393,18 +367,13 @@ function openBuild(selection = []) {
   resetDialog("build-dialog");
 }
 
-const choices = () => [...$("models").querySelectorAll("input[data-variant]")];
-const selectedVariants = () => choices().filter((input) => input.checked).map((input) => input.value);
+const choices = () => [...$("models").querySelectorAll("input:not(:disabled)")];
+const selectedMethods = () => choices().filter((input) => input.checked).map((input) => input.value);
 
 function updateBuildSelection() {
-  const selected = selectedVariants();
+  const selected = selectedMethods();
   $("build-selection").textContent = `${selected.length} selected` + (selected.length ? `. ${selected.map(labelOf).join(", ")}` : ".");
   $("build-form").querySelector('button[type="submit"]').disabled = !selected.length;
-  for (const toggle of $("models").querySelectorAll("[data-group]")) {
-    const group = [...toggle.closest("details").querySelectorAll("input[data-variant]")];
-    toggle.checked = !!group.length && group.every((input) => input.checked);
-    toggle.indeterminate = !toggle.checked && group.some((input) => input.checked);
-  }
 }
 
 async function enqueue(action, fields = {}) {
@@ -583,27 +552,21 @@ async function setup() {
   bind("save-settings", "click", saveSettings);
   bind("prepare", "click", () => enqueue("prepare"));
   bind("show-build", "click", () => openBuild());
-  bind("all-methods", "click", () => {
-    for (const input of choices()) {
-      const [method, quality] = input.value.split("/");
-      input.checked = quality === (sessionState.methods[method].recommended || "high");
-    }
-    updateBuildSelection();
-  });
-  bind("all-variants", "click", () => { choices().forEach((input) => { input.checked = true; }); updateBuildSelection(); });
+  bind("all-methods", "click", () => { choices().forEach((input) => { input.checked = true; }); updateBuildSelection(); });
   bind("clear-methods", "click", () => { choices().forEach((input) => { input.checked = false; }); updateBuildSelection(); });
   bind("load-preset", "click", () => {
-    const values = sessionState.project.presets[$("preset").value] || [];
-    choices().forEach((input) => { input.checked = values.includes(input.value); }); updateBuildSelection();
+    const keys = sessionState.project.presets[$("preset").value] || [];
+    const methods = new Set(keys.map((key) => key.split("/")[0]));
+    choices().forEach((input) => { input.checked = methods.has(input.value); }); updateBuildSelection();
   });
   bind("save-preset", "click", async () => {
     const name = $("preset-name").value.trim();
-    await manage("preset", null, { name, variants: selectedVariants() });
+    await manage("preset", null, { name, variants: selectedMethods() });
     $("preset").replaceChildren(...Object.keys(sessionState.project.presets).map((key) => option(key, key)));
     $("preset").value = name;
   });
   bind("build-form", "submit", async () => {
-    const variants = selectedVariants().map((key) => { const [method, profile] = key.split("/"); return { method, profile }; });
+    const variants = selectedMethods().map((method) => ({ method }));
     await enqueue("build", { variants, retrain: sessionState.retrain }); $("build-dialog").close();
   });
   bind("talk", "click", speak);
