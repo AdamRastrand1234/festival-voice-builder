@@ -9,7 +9,7 @@ import wave
 
 import numpy as np
 
-from linguistics import Pronouncer, encode, scheme_string
+from linguistics import CATEGORIES, VOICELESS, Pronouncer, base_sound, encode, is_vowel, scheme_string
 from multisyn import load_track
 
 RATE = 22050
@@ -347,7 +347,9 @@ def load_hybrid_voice(work):
     with np.load(work / "network.npz") as network:
         weights = [network[f"w{i}"] for i in range(3)]
         biases = [network[f"b{i}"] for i in range(3)]
-        database["features"] = (database["features"] - network["mean"]) / network["scale"]
+        database["acoustic_mean"] = network["mean"]
+        database["acoustic_scale"] = network["scale"]
+        database["features"] = (database["features"] - database["acoustic_mean"]) / database["acoustic_scale"]
     deviations = np.maximum(np.std(database["joins"], axis=(0, 1)), 0.1)
     database["join"] = database["joins"] / deviations
     database["by_phone"] = {(phone, half): np.flatnonzero((database["contexts"][:, 2] == phone) &
@@ -363,6 +365,10 @@ def speak_hybrid(work, profile, text, destination, language, phone_inventory, *,
     model_info, index, database, weights, biases = loaded or load_hybrid_voice(work)
     _, _, limit, periods = PROFILES[profile]
     lookup = lookup or Pronouncer(language)
+    if join_model is not None:
+        sonorants = CATEGORIES["n"] + CATEGORIES["l"] + CATEGORIES["r"]
+        voiced_phones = [index[symbol] for phone, symbol in phone_inventory.items() if symbol in index and
+                         (is_vowel(phone) or (base_sound(phone) in sonorants and base_sound(phone) not in VOICELESS))]
     destination.parent.mkdir(exist_ok=True, parents=True)
     staged = destination.with_suffix(".part")
     repairs = {}
@@ -400,7 +406,9 @@ def speak_hybrid(work, profile, text, destination, language, phone_inventory, *,
                     pcm = render_selection(work, database, sequence, model_info["files"], periods)
                 else:
                     from neural import render_neural
-                    pcm, stats = render_neural(work, database, sequence, context, model_info["files"], join_model)
+                    voiced = np.isin(context[:, 2], voiced_phones)
+                    pcm, stats = render_neural(work, database, sequence, context, predicted, model_info["files"],
+                                               voiced, join_model)
                     for name, value in stats.items():
                         repairs[name] = repairs.get(name, 0) + value
                 writer.writeframes(pcm.tobytes())

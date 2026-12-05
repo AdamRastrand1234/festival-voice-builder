@@ -1,4 +1,4 @@
-"""Reconstruct local joins in the recorded path selected by Hybrid Unit Selection."""
+"""Plan continuous speech from recorded periods and repair the remaining splices."""
 
 from functools import lru_cache
 import shutil
@@ -7,6 +7,8 @@ import numpy as np
 
 from hybrid import (BANDS, FFT, FREQUENCIES, RATE, build_hybrid, encode_predictors, fit, frame, predict,
                     read_pcm, validation_mask)
+from multisyn import load_track
+from phrasing import render_phrase
 
 
 HOP = 110
@@ -121,17 +123,49 @@ def build_neural(work, aligned, profile):
         checkpoint(work, "Reusing the trained Hybrid unit bank", copy_bank)
     else:
         build_hybrid(work, aligned, profile)
+    checkpoint(work, "Indexing pitch epochs for continuous phrasing", lambda: index_pitchmarks(work))
     checkpoint(work, "Learning masked transitions from continuous speech", lambda: fit_joins(work))
 
 
+def read_pitchmarks(path):
+    if not path.is_file():
+        return np.empty(0, dtype=np.int32)
+    return np.unique(np.rint([row[0] * RATE for row in load_track(path)]).astype(np.int32))
+
+
+def index_pitchmarks(work):
+    from voice import load_json
+
+    files = load_json(work / "hybrid.json")["files"]
+    tracks = [read_pitchmarks(work / "pm" / (name + ".pm")) for name in files]
+    staging = work / "pitchmarks.part.npz"
+    np.savez(staging, samples=np.concatenate(tracks), offsets=np.r_[0, np.cumsum([len(track) for track in tracks])])
+    staging.replace(work / "pitchmarks.npz")
+
+
 def load_join_model(work):
+    pitchmarks = work / "pitchmarks.npz"
+    if pitchmarks.is_file():
+        with np.load(pitchmarks) as archive:
+            samples, offsets = archive["samples"], archive["offsets"]
+        tracks = tuple(samples[first:last] for first, last in zip(offsets, offsets[1:]))
+        get_track = tracks.__getitem__
+    else:
+        from voice import load_json
+        files = load_json(work / "hybrid.json")["files"]
+
+        @lru_cache(maxsize=128)
+        def get_track(index):
+            # Earlier models can use the original Festival pitch tracks.
+            return read_pitchmarks(work / "pm" / (files[index] + ".pm"))
+
     with np.load(work / "joins.npz") as archive:
         return ([archive[f"w{i}"] for i in range(3)], [archive[f"b{i}"] for i in range(3)],
-                archive["mean"], archive["scale"], int(archive["phones"]))
+                archive["mean"], archive["scale"], int(archive["phones"]), get_track)
 
 
-def repair_windows(units):
-    ends = np.cumsum(units[:, 2] - units[:, 1], dtype=np.int64)
+def repair_windows(units, lengths, synchronized):
+    ends = np.cumsum(lengths, dtype=np.int64)
     contiguous = (units[:-1, 0] == units[1:, 0]) & (units[:-1, 2] == units[1:, 1])
     joins = np.flatnonzero(~contiguous)
     boundaries = ends[joins]
@@ -139,6 +173,8 @@ def repair_windows(units):
     windows = []
     for position, (index, at) in enumerate(zip(joins, boundaries, strict=True)):
         index = int(index)
+        if synchronized[index]:
+            continue
         left, right = units[index:index + 2]
         width = mask_width(left[3], right[3])
         start = int(at - min(width, (at - span_edges[position] + 1) // 2))
@@ -150,7 +186,7 @@ def repair_windows(units):
                 windows[-1] = (previous[0], stop, previous[2], index + 1)
                 continue
         windows.append((start, stop, index, index + 1))
-    return ends, boundaries, windows
+    return boundaries, windows, int(np.count_nonzero(synchronized[joins]))
 
 
 def phase_rate(first, last):
@@ -185,38 +221,44 @@ def reconstruct(spectra, residual, length):
     return waveform[patch] / np.maximum(weights[patch], 1e-6)
 
 
-def render_neural(work, database, sequence, phonetics, files, model):
+def render_neural(work, database, sequence, phonetics, predicted, files, voiced, model):
     @lru_cache(maxsize=24)
     def recording(index):
         return read_pcm(work / "wav" / (files[index] + ".wav"))
 
+    weights, biases, mean, scale, count, pitchmarks = model
     units = database["ranges"][sequence]
-    original = np.concatenate([recording(index)[first:last] for index, first, last, _ in units])
-    output = original.copy()
-    ends, boundaries, windows = repair_windows(units)
+    units[~voiced, 3] = 0
+    center, spread = database["acoustic_mean"], database["acoustic_scale"]
+    targets = predicted[:, :3] * spread[:3] + center[:3]
+    levels = database["features"][sequence, 2] * spread[2] + center[2]
+    source_bands = database["joins"][sequence]
+    mismatch = source_bands[1:, 0] - source_bands[:-1, 1]
+    colour = np.clip(mismatch - mismatch.mean(axis=1, keepdims=True), -1.35, 1.35)
+    continuous = (units[:-1, 0] == units[1:, 0]) & (units[:-1, 2] == units[1:, 1])
+    compatibility = np.where(phonetics[:-1, 2] == phonetics[1:, 2], 1, 0.25)
+    colour *= (~continuous * compatibility)[:, None]
+    output, lengths, synchronized, stats = render_phrase(units, targets, levels, colour, recording, pitchmarks)
+    boundaries, windows, synchronized_joins = repair_windows(units, lengths, synchronized)
     phones, features, anchors = [], [], []
     for start, stop, left, right in windows:
         a, b = units[left], units[right]
-        first = int(a[2] + start - ends[left])
-        last = int(b[1] + stop - ends[right - 1])
-        spectra = neighbors(recording(a[0]), first, recording(b[0]), last)
+        spectra = neighbors(output, start, output, stop)
         anchors.append(spectra)
         features.append(conditioning(spectra, stop - start, a[3], b[3]))
         phones.append(phone_context(phonetics[left], phonetics[right]))
     if windows:
-        weights, biases, mean, scale, count = model
         matrix = encode_predictors(np.asarray(phones, np.int32), np.asarray(features, np.float32), count)
         forecast = np.clip(predict(matrix, weights, biases) * scale + mean, -2.0, 2.0)
         for (start, stop, _, _), spectra, residual in zip(windows, anchors, forecast, strict=True):
             patch = reconstruct(spectra, residual, stop - start)
             fade = max(1, min(HOP, len(patch) // 4))
             ramp = 0.5 - 0.5 * np.cos(np.pi * np.arange(fade) / fade)
-            patch[:fade] = (1 - ramp) * original[start:start + fade] + ramp * patch[:fade]
+            patch[:fade] = (1 - ramp) * output[start:start + fade] + ramp * patch[:fade]
             release = ramp[::-1]
-            patch[-fade:] = (1 - release) * original[stop - fade:stop] + release * patch[-fade:]
+            patch[-fade:] = (1 - release) * output[stop - fade:stop] + release * patch[-fade:]
             output[start:stop] = patch
     sample_count = sum(stop - start for start, stop, _, _ in windows)
     pcm = np.rint(np.clip(output, -1, 32767 / 32768) * 32768).astype("<i2")
-    return pcm, {"source_joins": len(boundaries), "reconstruction_regions": len(windows),
-                 "reconstructed_samples": sample_count,
-                 "recorded_samples": len(pcm) - sample_count}
+    return pcm, {**stats, "source_joins": len(boundaries), "pitch_synchronous_joins": synchronized_joins,
+                 "reconstruction_regions": len(windows), "reconstructed_samples": sample_count}

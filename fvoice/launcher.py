@@ -41,7 +41,8 @@ def check_installation():
     resources = [checkpoint, *(RUNTIME / "parakeet-v3" / name for name in MODEL_FILES),
                  *(RUNTIME / name for name in RUNTIME_FILES),
                  *(ROOT / name for name in ("web/index.html", "web/app.js", "web/style.css", "engine/voice.py",
-                                            "engine/neural.py", "FestivalSpeechSynthesizer.nvda-addon"))]
+                                            "engine/neural.py", "engine/phrasing.py",
+                                            "FestivalSpeechSynthesizer.nvda-addon"))]
     for path in resources:
         try:
             details = path.stat()

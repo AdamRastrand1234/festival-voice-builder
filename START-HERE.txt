@@ -16,7 +16,7 @@ Use Prepare Transcript to prepare the text before training. In Review Transcript
 
 Type & Talk generates WAV samples from the selected variants. In Manage Variants, you can set a default variant, rebuild a variant, or enable it in NVDA. If a variant shows Needs listening review, you can compare it in Type & Talk. Listen to the verification sample before marking it as ready. Delete Voice next to the voice list removes the entire project and all its variants after confirmation.
 
-Neural Unit Selection uses the Hybrid search and trains a second model on short masked transitions in your recordings. It repairs joins between noncontiguous units and preserves the samples outside the repair windows. Train Hybrid Unit Selection alongside it to compare the two versions using the same text.
+Neural Unit Selection uses the Hybrid unit bank and models the pitch, level, and rhythm of the phrase. It re-times recorded periods through voiced passages and trains a second model to repair the remaining splices. Train Hybrid Unit Selection alongside it to compare the two methods using the same text.
 
 Audio Units is collapsed by default in Voice Settings. Export All Audio Units saves recorded units for each ready variant that provides them, in separate folders by method and profile.
 
