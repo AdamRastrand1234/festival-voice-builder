@@ -16,7 +16,7 @@ from .transcribe import RATE, read_json, write_json
 _index_lock = Lock()
 
 
-def variant_index(project, key):
+def variant_index(project, key, check=None):
     data = project["prepared"]
     variant = project["variants"].get(key)
     if not data or not variant or variant["state"] != "ready" or not METHODS[variant["method"]].get("units"):
@@ -28,7 +28,7 @@ def variant_index(project, key):
     with _index_lock:
         if not index.is_file() or not count.is_file():
             result = run_engine("units", variant["engine_id"], variant["method"], variant["profile"],
-                                linux_path(index), *variant_args(variant))
+                                linux_path(index), *variant_args(variant), check=check)
             write_json(count, {"count": result["count"]})
     return index, read_json(count)["count"]
 
@@ -94,7 +94,7 @@ def export_units(_projects, project, folder, check, report, job_id=None):
     for key, variant in methods:
         check()
         report("Reading the recorded unit database", variant=key)
-        index, count = variant_index(project, key)
+        index, count = variant_index(project, key, check)
         duration = sum(row["last"] - row["first"] for row in entries(index))
         estimate += count * 4096 + math.ceil(duration * RATE * 2)
         indexes.append((variant, index, count))

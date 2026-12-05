@@ -193,7 +193,7 @@ def run_remote(client, args, stdin=None, stdout=None, stderr=None, deadline=None
 
 
 class Guest:
-    def __init__(self, *, online=False):
+    def __init__(self, *, online=False, check=None):
         DATA.mkdir(parents=True, exist_ok=True)
         self.online = online
         self.port = port_number()
@@ -203,7 +203,7 @@ class Guest:
         cpu = acceleration()
         try:
             self.start(cpu)
-            self.wait_for_ssh()
+            self.wait_for_ssh(check)
         except BaseException:
             self.close()
             raise
@@ -230,10 +230,12 @@ class Guest:
                                             stdout=log, stderr=log, creationflags=flags())
         self.job = lifetime_job(self.process.pid)
 
-    def wait_for_ssh(self):
+    def wait_for_ssh(self, check=None):
         failure = "Ubuntu has not started yet."
         deadline = time.monotonic() + (200 if self.online else 85)
         while time.monotonic() < deadline:
+            if check:
+                check()
             if self.process.poll() is not None:
                 raise RuntimeError(f"The portable engine stopped. See {VM / 'qemu.log'}.")
             try:
@@ -312,14 +314,16 @@ _guest = None
 _lock = RLock()
 
 
-def running_guest():
+def running_guest(check=None):
     global _guest
     with _lock:
+        if check:
+            check()
         if not READY.is_file():
             raise RuntimeError("Run install.bat to prepare the portable Festival engine.")
         if _guest is None or _guest.process.poll() is not None:
             close_guest()
-            guest = Guest()
+            guest = Guest(check=check)
             try:
                 guest.connect_share()
             except BaseException:
@@ -342,8 +346,8 @@ def close_guest():
 atexit.register(close_guest)
 
 
-def command(*args):
-    port = running_guest().port
+def command(*args, check=None):
+    port = running_guest(check).port
     return [sys.executable, "-m", "fvoice.guest", "exec", str(port), *map(str, args)]
 
 

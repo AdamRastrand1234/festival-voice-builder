@@ -1,20 +1,21 @@
 """Voice project state, shared preparation, training, synthesis and exports."""
 
 from collections import Counter
+from contextlib import ExitStack
 import json
 import os
 from pathlib import Path
 import re
 import shutil
-import subprocess
+import sys
 from threading import RLock
 from uuid import uuid4
 
 from .jobs import JobInterrupted, now
 from .media import (ENGINE, FORMATS, RUNTIME, audio_conversion, engine_command, export_ljspeech, import_ljspeech,
                     linux_path, load_output_folder, store_output_folder)
-from .transcribe import (LANGUAGES, MODEL_REVISION, RATE, Parakeet, check_speech, identify_language,
-                         prepare_clips, read_json, transcribe, write_json)
+from .processes import JobProcess, run_progress
+from .transcribe import LANGUAGES, MODEL_REVISION, RATE, identify_language, read_json, write_json
 
 MAXIMUM_PROFILE = "maximum"
 QUALITY = {"basic": "Fast / Basic", "standard": "Standard", "high": "High Quality", MAXIMUM_PROFILE: "Maximum Quality"}
@@ -112,7 +113,7 @@ def output_directory(folder, label):
     raise ValueError("This folder already contains too many exports with the same name.")
 
 
-def transcript_file(project, wav_manifest, aligned, destination, levels):
+def transcript_file(project, wav_manifest, aligned, destination, levels, check):
     sources = {source["id"]: source["name"] for source in project["sources"]}
     alignment = {row["id"]: row["labels"] for row in entries(aligned)} if aligned.is_file() and "phone" in levels else {}
     source_id = None
@@ -120,6 +121,7 @@ def transcript_file(project, wav_manifest, aligned, destination, levels):
         if levels:
             output.write("Times for recordings refer to the original source. Times for LJSpeech refer to each original clip.\n")
         for row in entries(wav_manifest):
+            check()
             if not levels:
                 output.write(row["text"] + "\n")
                 continue
@@ -314,7 +316,7 @@ class Projects:
         id_ = project["id"]
         path = self.directory(id_)
         if project["prepared"] is not None:
-            return self.finish_automatic_transcript(project, report)
+            return self.finish_automatic_transcript(project, check, report)
         sources = [item for item in project["sources"] if item["complete"]]
         if not sources:
             raise ValueError("Upload at least one complete recording or LJSpeech dataset.")
@@ -343,12 +345,12 @@ class Projects:
                 manifest = native / "clips.jsonl"
                 try:
                     if not manifest.is_file():
-                        recognizer = Parakeet(DEFAULT_MODEL, project["device"])
-                        transcribe(normalized, asr, recognizer, recognizer.batch_size(),
-                                   report=report, cancel=check)
-                        del recognizer
-                        prepare_clips(normalized, asr, native, source_id, project["language"], project["vad"],
-                                      report, check)
+                        command = [sys.executable, "-m", "fvoice.transcribe", normalized, asr, "--model",
+                                   DEFAULT_MODEL, "--device", project["device"], "--clips", native,
+                                   "--source-id", source_id, "--language", project["language"]]
+                        if not project["vad"]:
+                            command.append("--no-vad")
+                        run_progress(command, check, report)
                 finally:
                     if (asr / "asr.json").is_file():
                         asr_settings = read_json(asr / "asr.json")
@@ -380,40 +382,55 @@ class Projects:
         if project["autoExport"]:
             project["prepared"]["automatic_transcript_pending"] = True
         self.save(project)
-        return self.finish_automatic_transcript(project, report)
+        return self.finish_automatic_transcript(project, check, report)
 
-    def finish_automatic_transcript(self, project, report):
+    def finish_automatic_transcript(self, project, check, report):
         prepared = project["prepared"]
         if prepared.get("automatic_transcript_pending"):
             if settings := project["autoExport"]:
                 report("Saving the automatic transcript export")
-                self.export(project["id"], settings["folder"], "transcript", settings["levels"])
+                self.export(project["id"], settings["folder"], "transcript", settings["levels"], check)
             prepared.pop("automatic_transcript_pending")
             self.save(project)
         return project
 
-    def revise_clip(self, id_, clip, text):
-        normalized = " ".join(text.strip().split())
-        if not normalized:
-            raise ValueError("The clip text must not be empty.")
-        current = self.get(id_)
-        prepared = current["prepared"]
-        if prepared is None:
-            raise ValueError("Prepare the audio first.")
-        original_dir = Path(prepared["directory"])
-        original_manifest = original_dir / "clips.jsonl"
-        if not any(row["id"] == clip for row in entries(original_manifest)):
-            raise ValueError("The clip is not in this project's transcript.")
-        self.invalidate(current)
-        destination = self.directory(id_) / "prepared" / str(current["revision"])
-        destination.mkdir(parents=True, exist_ok=True)
-        prepared = {**prepared, "directory": str(destination), "wav_directory": str(prepared_wavs(prepared)),
-                    "engine_id": id_ + "-" + str(current["revision"])}
-        record_entries(destination / "clips.jsonl", (dict(row, text=normalized, words=[])
-                       if row["id"] == clip else row for row in entries(original_manifest)))
-        current["prepared"] = prepared
-        self.save(current)
-        return current
+    def revise_clips(self, id_, edits, revision=None):
+        if not isinstance(edits, list) or not edits:
+            raise ValueError("Edit at least one clip before saving.")
+        corrections = {}
+        for edit in edits:
+            if not isinstance(edit, dict) or not isinstance(edit.get("clip"), str):
+                raise ValueError("Each correction needs a clip identifier.")
+            clip, text = edit["clip"], edit.get("text")
+            if clip in corrections:
+                raise ValueError("Each clip can be corrected once per save.")
+            if not isinstance(text, str) or not (normalized := " ".join(text.split())):
+                raise ValueError("The clip text must not be empty.")
+            corrections[clip] = normalized
+        with self.lock:
+            current = self.get(id_)
+            if revision is not None and revision != current["revision"]:
+                raise ValueError("The transcript has changed. Reload the page before saving your corrections.")
+            prepared = current["prepared"]
+            if prepared is None:
+                raise ValueError("Prepare the audio first.")
+            original_manifest = Path(prepared["directory"]) / "clips.jsonl"
+            original = {row["id"]: row["text"] for row in entries(original_manifest) if row["id"] in corrections}
+            if corrections.keys() != original.keys():
+                raise ValueError("One of the clips is not in this project's transcript.")
+            corrections = {clip: text for clip, text in corrections.items() if text != original[clip]}
+            if not corrections:
+                return current
+            self.invalidate(current)
+            destination = self.directory(id_) / "prepared" / str(current["revision"])
+            destination.mkdir(parents=True, exist_ok=True)
+            record_entries(destination / "clips.jsonl", (dict(row, text=corrections[row["id"]], words=[])
+                           if row["id"] in corrections else row for row in entries(original_manifest)))
+            current["prepared"] = {**prepared, "directory": str(destination),
+                                   "wav_directory": str(prepared_wavs(prepared)),
+                                   "engine_id": id_ + "-" + str(current["revision"])}
+            self.save(current)
+            return current
 
     def build(self, project, variants, check, report, force=(), job_id=None):
         variants = build_variant_keys(variants)
@@ -425,55 +442,63 @@ class Projects:
         review = []
         failures = {}
         recognizer = None
-        for index, key in enumerate(variants, 1):
-            check()
-            method, quality = key.split("/")
-            old = project["variants"].get(key)
-            if key not in force and old and old["state"] in {"ready", "review"} and old["engine_id"] == data["engine_id"]:
-                (completed if old["state"] == "ready" else review).append(key)
-                continue
-            label = METHODS[method]["name"]
-            report(f"Training {label}", index - 1, len(variants), variant=key)
-            variant = {"state": "running", "engine_id": data["engine_id"], "method": method,
-                       "profile": quality, "language": data["language"], "installed": bool(old and old.get("installed"))}
-            if key in force:
-                variant["generation"] = job_id
-            project["variants"][key] = variant
-            self.save(project)
-            generation = variant_args(variant)
-            suffix = f"-{job_id[:8]}" if generation else ""
-            proof = directory / f"{method}-{quality}{suffix}-proof.wav"
-            try:
-                result = run_engine("train", data["engine_id"], method, quality, data["language"],
-                                    linux_path(directory / "clips.jsonl"), linux_path(prepared_wavs(data)),
-                                    "--proof", linux_path(proof), "--alignment", linux_path(directory / "phones.jsonl"),
-                                    "--check-text", LANGUAGE_CHECKS[data["language"]], *generation, check=check,
-                                    report=report)
-                if not proof.is_file():
-                    raise RuntimeError("The newly trained voice did not pass WAV validation.")
-                report(f"Checking intelligibility of {label}", variant=key)
-                try:
-                    if recognizer is None:
-                        recognizer = Parakeet(DEFAULT_MODEL, project["device"])
-                    reading = check_speech(recognizer, proof, LANGUAGE_CHECKS[data["language"]])
-                    result["intelligibility"] = reading
-                    accepted = reading["agreement"] >= MIN_PROOF_AGREEMENT
-                    result["listening_check"] = "passed" if accepted else "review"
-                except (RuntimeError, ValueError, OSError) as exc:
-                    accepted = False
-                    result["listening_check"] = "unavailable"
-                    variant["detail"] = f"The automatic listening check did not run: {exc}"
-                variant.update(state="ready" if accepted else "review", metrics=result, created=now(), proof=str(proof))
-                (completed if accepted else review).append(key)
-            except JobInterrupted as exc:
-                variant["state"] = "paused" if str(exc) == "pausing" else "cancelled"
+        reference = LANGUAGE_CHECKS[data["language"]]
+        with ExitStack() as processes:
+            processes.callback(refresh_nvda, self)
+            for index, key in enumerate(variants, 1):
+                check()
+                method, quality = key.split("/")
+                old = project["variants"].get(key)
+                previous = old if old and old["state"] in {"ready", "review"} else None
+                if key not in force and previous and previous["engine_id"] == data["engine_id"]:
+                    (completed if previous["state"] == "ready" else review).append(key)
+                    continue
+                label = METHODS[method]["name"]
+                report(f"Training {label}", index - 1, len(variants), variant=key)
+                variant = {"state": "running", "engine_id": data["engine_id"], "method": method, "profile": quality,
+                           "language": data["language"], "installed": bool(old and old.get("installed"))}
+                if key in force:
+                    variant["generation"] = job_id
+                project["variants"][key] = variant
                 self.save(project)
-                raise
-            except Exception as exc:
-                variant.update(state="failed", detail=str(exc)[-4000:])
-                failures[key] = variant["detail"]
-            self.save(project)
-        refresh_nvda(self)
+                generation = variant_args(variant)
+                suffix = f"-{job_id[:8]}" if generation else ""
+                proof = directory / f"{method}-{quality}{suffix}-proof.wav"
+                try:
+                    result = run_engine("train", data["engine_id"], method, quality, data["language"],
+                                        linux_path(directory / "clips.jsonl"), linux_path(prepared_wavs(data)),
+                                        "--proof", linux_path(proof), "--alignment", linux_path(directory / "phones.jsonl"),
+                                        "--check-text", reference, *generation, check=check, report=report)
+                    if not proof.is_file():
+                        raise RuntimeError("The newly trained voice did not pass WAV validation.")
+                    report(f"Checking intelligibility of {label}", variant=key)
+                    try:
+                        if recognizer is None:
+                            command = [sys.executable, "-m", "fvoice.transcribe", "--proof-session",
+                                       "--model", DEFAULT_MODEL, "--device", project["device"]]
+                            recognizer = processes.enter_context(JobProcess(command, input_pipe=True))
+                        reading = read_proof(recognizer, proof, reference, check)
+                        result["intelligibility"] = reading
+                        accepted = reading["agreement"] >= MIN_PROOF_AGREEMENT
+                        result["listening_check"] = "passed" if accepted else "review"
+                    except (RuntimeError, ValueError, OSError) as exc:
+                        accepted = False
+                        result["listening_check"] = "unavailable"
+                        variant["detail"] = f"The automatic listening check did not run: {exc}"
+                    check()
+                    variant.update(state="ready" if accepted else "review", metrics=result, created=now(), proof=str(proof))
+                    (completed if accepted else review).append(key)
+                except JobInterrupted as exc:
+                    if previous:
+                        project["variants"][key] = previous
+                    else:
+                        variant["state"] = "paused" if str(exc) == "pausing" else "cancelled"
+                    self.save(project)
+                    raise
+                except Exception as exc:
+                    variant.update(state="failed", detail=str(exc)[-4000:])
+                    failures[key] = variant["detail"]
+                self.save(project)
         if failures and not (completed or review):
             raise RuntimeError("\n".join(f"{key}: {detail}" for key, detail in failures.items()))
         return {"completed": completed, "review": review, "failed": failures}
@@ -504,7 +529,7 @@ class Projects:
                                                      "generation": variant.get("generation")})
         return path, stats
 
-    def export(self, id_, folder, kind, levels):
+    def export(self, id_, folder, kind, levels, check):
         project = self.get(id_)
         if not project["prepared"]:
             raise ValueError("There is no prepared transcript for this voice.")
@@ -512,11 +537,18 @@ class Projects:
         directory = Path(data["directory"])
         output = output_directory(folder, file_label(project["name"]) + " - " +
                                   ("LJSpeech" if kind == "dataset" else "Transcript"))
-        if kind == "transcript":
-            return transcript_file(project, directory / "clips.jsonl", directory / "phones.jsonl",
-                                   output / ("transcript-timed.txt" if levels else "transcript.txt"), levels)
-        destination = output / "LJSpeech.zip"
-        export_ljspeech(destination, entries(directory / "clips.jsonl"), prepared_wavs(data))
+        destination = output / ("LJSpeech.zip" if kind == "dataset" else
+                                "transcript-timed.txt" if levels else "transcript.txt")
+        try:
+            if kind == "transcript":
+                transcript_file(project, directory / "clips.jsonl", directory / "phones.jsonl",
+                                destination, levels, check)
+            else:
+                export_ljspeech(destination, entries(directory / "clips.jsonl"), prepared_wavs(data), check)
+        except JobInterrupted:
+            destination.unlink(missing_ok=True)
+            output.rmdir()
+            raise
         return str(destination)
 
     def work(self, job, check, report):
@@ -530,7 +562,7 @@ class Projects:
             return self.build(project, settings["variants"], check, report, settings.get("retrain", []), job["id"])
         if job["action"] == "export":
             return self.export(project["id"], load_output_folder(settings["folder"]), settings["kind"],
-                               settings["levels"])
+                               settings["levels"], check)
         if job["action"] == "units":
             from .units import export_units
             return export_units(self, project, load_output_folder(settings["folder"]), check, report, job["id"])
@@ -546,31 +578,34 @@ def variant_args(variant):
     return ("--generation", generation) if generation else ()
 
 
-def run_engine(*args, check=None, report=None):
-    command = engine_command("/usr/bin/nice", "-n", "5", "/usr/bin/python3", linux_path(ENGINE), *args)
-    result, messages = {}, []
-    flags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
-    with subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                          text=True, encoding="utf-8", errors="replace", creationflags=flags) as process:
+def read_proof(recognizer, proof, reference, check):
+    check()
+    stream = recognizer.process.stdin
+    try:
+        stream.write(json.dumps([str(proof), reference]) + "\n")
+        stream.flush()
+    except BrokenPipeError:
+        pass
+    messages = []
+    while line := recognizer.read(check):
         try:
-            for line in process.stdout:
-                try:
-                    payload = json.loads(line)
-                except ValueError:
-                    messages = [*messages[-34:], line.strip()]
-                else:
-                    if isinstance(payload, dict) and payload.get("stage"):
-                        result = dict(payload)
-                        if report:
-                            report(payload.pop("stage"), **payload)
-                if check:
-                    check()
-        except JobInterrupted:
-            process.terminate()
-            raise
-        if status := process.wait():
-            raise RuntimeError("\n".join(messages) or f"Festival engine exited with status {status}.")
-    return result
+            reply = json.loads(line)
+        except ValueError:
+            messages = [*messages[-8:], line.strip()]
+            continue
+        if isinstance(reply, dict):
+            if "proof" in reply:
+                return reply["proof"]
+            if "proof_error" in reply:
+                raise RuntimeError(reply["proof_error"])
+    raise RuntimeError("\n".join(messages) or "The local speech recognizer exited.")
+
+
+def run_engine(*args, check=None, report=None):
+    controlled = check is not None
+    command = engine_command("/usr/bin/nice", "-n", "5", "/usr/bin/python3", linux_path(ENGINE), *args,
+                             stop_on_eof=controlled, check=check)
+    return run_progress(command, check, report, stop_on_eof=controlled)
 
 
 def refresh_nvda(projects):

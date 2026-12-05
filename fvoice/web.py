@@ -1,6 +1,7 @@
 """Local-only API and accessible browser interface for Festival Voice Builder."""
 
 from contextlib import asynccontextmanager
+import asyncio
 import logging
 import os
 from pathlib import Path
@@ -13,7 +14,7 @@ from tempfile import NamedTemporaryFile
 from threading import Thread
 
 from fastapi import BackgroundTasks, FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
 from .jobs import Jobs
@@ -31,6 +32,8 @@ HTK_PROJECT = "cambridge-htk"
 LEVELS = {"segment", "word", "token", "phone"}
 projects = Projects(DATA / "voices")
 DELETED_VOICES = DATA / ".deleted-voices"
+browser_tabs = 0
+last_tab_closed = None
 
 
 def handle_work(job, check, report):
@@ -81,6 +84,10 @@ def purge_deleted_voices():
 
 @asynccontextmanager
 async def lifespan(_application):
+    for project in projects.list():
+        build = next((work for work in jobs.list(project["id"]) if work["action"] == "build"), None)
+        if build:
+            sync_interrupted_variant(project, build)
     refresh_nvda(projects)
     jobs.start()
     if DELETED_VOICES.is_dir():
@@ -92,6 +99,16 @@ async def lifespan(_application):
         if os.name == "nt":
             from .guest import close_guest
             close_guest()
+
+
+def sync_interrupted_variant(project, job):
+    if job["state"] not in {"cancelled", "paused"} or project["revision"] != job["settings"].get("revision"):
+        return
+    variant = project["variants"].get(job.get("variant"))
+    if variant and variant["state"] in {"running", "paused", "failed"} and variant["state"] != job["state"]:
+        variant["state"] = job["state"]
+        variant.pop("detail", None)
+        projects.save(project)
 
 
 app = FastAPI(title="Festival Voice Builder", docs_url=None, redoc_url=None, openapi_url=None,
@@ -155,8 +172,31 @@ def session():
 def shutdown(request: Request):
     shutdown_worker = getattr(request.app.state, "shutdown", None)
     if shutdown_worker:
+        request.app.state.stopping = True
         shutdown_worker()
     return {"stopping": bool(shutdown_worker)}
+
+
+@app.get("/api/browser")
+async def browser_connection(request: Request):
+    async def connected():
+        global browser_tabs, last_tab_closed
+        browser_tabs += 1
+        if last_tab_closed is not None:
+            last_tab_closed.cancel()
+            last_tab_closed = None
+        try:
+            yield "retry: 250\n\n"
+            while not getattr(request.app.state, "stopping", False):
+                await asyncio.sleep(1)
+                yield ": open\n\n"
+        finally:
+            browser_tabs -= 1
+            if browser_tabs == 0:
+                # Give a reload time to replace the old connection.
+                last_tab_closed = asyncio.get_running_loop().call_later(1, jobs.cancel_active)
+
+    return StreamingResponse(connected(), media_type="text/event-stream")
 
 
 @app.get("/api/htk")
@@ -306,7 +346,12 @@ def queue_work(id_: str, body: dict):
 
 @app.post("/api/jobs/{id_}/control")
 def job_control(id_: str, body: dict):
-    return jobs.control(check_id(id_), body.get("operation"))
+    with jobs.lock:
+        work = jobs.control(check_id(id_), body.get("operation"))
+        if work["action"] == "build" and work["state"] in {"cancelled", "paused"} and work.get("variant"):
+            with projects.lock:
+                sync_interrupted_variant(projects.get(work["project"]), work)
+        return work
 
 
 @app.get("/api/jobs/{id_}/log")
@@ -326,21 +371,23 @@ def read_transcript(id_: str, offset: int = 0):
         raise ValueError("Page offset cannot be negative.")
     project = projects.get(id_)
     if not project["prepared"]:
-        return {"clips": [], "total": 0}
+        return {"clips": [], "total": 0, "revision": project["revision"]}
     from itertools import islice
     result = []
     path = Path(project["prepared"]["directory"]) / "clips.jsonl"
     for row in islice(entries(path), offset, offset + 30):
         result.append({field: row.get(field) for field in ("id", "text", "source", "dataset_id", "start_sample", "end_sample")})
-    return {"clips": result, "total": project["prepared"]["clips"]}
+    return {"clips": result, "total": project["prepared"]["clips"], "revision": project["revision"]}
 
 
 @app.patch("/api/voices/{id_}/transcript")
 def edit_transcript(id_: str, body: dict):
-    mutable(id_)
-    result = projects.revise_clip(id_, body.get("clip"), body.get("text", ""))
-    refresh_nvda(projects)
-    return result
+    edits = body.get("edits", [{"clip": body.get("clip"), "text": body.get("text")}])
+    with jobs.lock:
+        mutable(id_)
+        result = projects.revise_clips(id_, edits, body.get("revision"))
+        refresh_nvda(projects)
+        return result
 
 
 @app.get("/api/voices/{id_}/clips/{clip}")

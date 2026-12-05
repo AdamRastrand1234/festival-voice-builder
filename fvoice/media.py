@@ -8,9 +8,9 @@ from pathlib import Path, PurePosixPath
 import re
 import shutil
 import stat
-import subprocess
 import zipfile
 
+from .processes import JobProcess
 from .transcribe import RATE, progress
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -33,10 +33,12 @@ def linux_path(path):
     raise ValueError("The Festival engine can use files within the app's data and engine folders.")
 
 
-def engine_command(*args):
+def engine_command(*args, stop_on_eof=False, check=None):
+    if stop_on_eof:
+        args = ("/usr/bin/python3", linux_path(ENGINE.with_name("job.py")), *args)
     if os.name == "nt":
         from .guest import command
-        return command(*args)
+        return command(*args, check=check)
     return [str(value) for value in args]
 
 
@@ -93,6 +95,7 @@ def audio_conversion(source, target, cancel=None, report=None):
             raise
 
     binary = shutil.which("ffmpeg") if os.name != "nt" else None
+    controlled = not binary and cancel is not None
     temporary = target.with_suffix(".part.wav")
     if target.is_file():
         wave_information(target)
@@ -101,30 +104,22 @@ def audio_conversion(source, target, cancel=None, report=None):
         command = [binary]
         paths = [str(source), str(temporary)]
     else:
-        command = engine_command("/usr/bin/ffmpeg")
+        command = engine_command("/usr/bin/ffmpeg", stop_on_eof=controlled, check=cancel)
         paths = [linux_path(source), linux_path(temporary)]
     args = [*command, "-hide_banner", "-nostdin", "-loglevel", "error", "-y", "-protocol_whitelist",
             "file,pipe", "-progress", "pipe:1", "-i", paths[0], "-map", "0:a:0", "-vn", "-ac", "1",
             "-ar", str(RATE), "-c:a", "pcm_s16le", "-rf64", "auto", paths[1]]
-    flags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
-    with subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-                          encoding="utf-8", errors="replace", creationflags=flags) as process:
+    with JobProcess(args, stop_on_eof=controlled) as process:
         failure = []
-        try:
-            for line in process.stdout:
-                if cancel:
-                    cancel()
-                if line.startswith("out_time_us=") and report:
-                    microseconds = line.partition("=")[2].strip()
-                    if microseconds.isdigit():
-                        report(f"Decoded {int(microseconds) // 1_000_000} seconds of audio", None, None)
-                elif "=" not in line:
-                    failure.append(line.strip())
-                    failure = failure[-12:]
-        except BaseException:
-            process.kill()
-            raise
-        if process.wait():
+        while line := process.read(cancel):
+            if line.startswith("out_time_us=") and report:
+                microseconds = line.partition("=")[2].strip()
+                if microseconds.isdigit():
+                    report(f"Decoded {int(microseconds) // 1_000_000} seconds of audio", None, None)
+            elif "=" not in line:
+                failure.append(line.strip())
+                failure = failure[-12:]
+        if process.wait(cancel):
             raise ValueError(f"Could not decode {source.name}: {' '.join(failure)}")
     wave_information(temporary)
     os.replace(temporary, target)
@@ -220,16 +215,23 @@ def import_ljspeech(source, destination, source_id, language, cancel=None, repor
     return manifest_path
 
 
-def export_ljspeech(destination, entries, wav_dir):
+def export_ljspeech(destination, entries, wav_dir, check):
     temporary = destination.with_suffix(".part")
     filenames = []
-    with zipfile.ZipFile(temporary, "w", allowZip64=True) as archive:
-        with io.TextIOWrapper(archive.open("metadata.csv", "w", force_zip64=True), encoding="utf-8",
-                              newline="") as handle:
-            writer = csv.writer(handle, delimiter="|", lineterminator="\n")
-            for entry in entries:
-                writer.writerow((entry["id"], entry["text"], entry["text"]))
-                filenames.append(entry["id"] + ".wav")
-        for name in filenames:
-            archive.write(wav_dir / name, f"wavs/{name}")
-    os.replace(temporary, destination)
+    try:
+        with zipfile.ZipFile(temporary, "w", allowZip64=True) as archive:
+            with io.TextIOWrapper(archive.open("metadata.csv", "w", force_zip64=True), encoding="utf-8",
+                                  newline="") as handle:
+                writer = csv.writer(handle, delimiter="|", lineterminator="\n")
+                for entry in entries:
+                    check()
+                    writer.writerow((entry["id"], entry["text"], entry["text"]))
+                    filenames.append(entry["id"] + ".wav")
+            for name in filenames:
+                with (wav_dir / name).open("rb") as source, archive.open(f"wavs/{name}", "w", force_zip64=True) as output:
+                    while block := source.read(COPY_BUFFER):
+                        check()
+                        output.write(block)
+        os.replace(temporary, destination)
+    finally:
+        temporary.unlink(missing_ok=True)

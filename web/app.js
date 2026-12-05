@@ -2,7 +2,8 @@
 
 const $ = (id) => document.getElementById(id);
 const sessionState = { token: "", project: null, voices: [], transcriptOffset: 0, unitOffset: 0,
-  exportKind: "transcript", jobStructure: "", variantStructure: "", announced: "", upload: false };
+  exportKind: "transcript", jobStructure: "", variantStructure: "", announced: "", upload: false,
+  transcriptDrafts: new Map(), transcriptRequest: 0 };
 
 function node(tag, label, props = {}) {
   const element = document.createElement(tag);
@@ -138,6 +139,7 @@ function renderProject() {
   $("delete").disabled = active || sessionState.upload;
   renderJobs(data.jobs);
   renderVariants(data);
+  updateTranscriptSave();
 }
 
 function renderJobs(jobs) {
@@ -149,8 +151,8 @@ function renderJobs(jobs) {
     for (const job of jobs.slice(0, 8)) {
       const card = node("article", null, { className: "job" });
       const title = { build: "Voice build", prepare: "Transcript preparation", export: "Export", units: "Audio unit export" }[job.action];
-      card.append(node("h3", title), node("p", job.state, { className: "state" }),
-        node("p", job.stage, { id: `stage-${job.id}` }));
+      card.append(node("h3", title), node("p", job.state, { className: "state" }));
+      if (job.state !== "cancelled") card.append(node("p", job.stage, { id: `stage-${job.id}` }));
       if (["queued", "running", "pausing", "cancelling"].includes(job.state)) {
         const progress = node("progress", null, { id: `progress-${job.id}` });
         progress.setAttribute("aria-label", title + " progress");
@@ -171,10 +173,11 @@ function renderJobs(jobs) {
           let state = job.result?.completed?.includes(key) ? "ready" :
             job.result?.review?.includes(key) ? "needs listening review" :
             job.result?.failed?.[key] ? "failed" : job.state;
-          if (["queued", "running", "pausing", "paused", "cancelling"].includes(job.state)) {
+          if (["queued", "running", "pausing", "paused", "cancelling", "cancelled"].includes(job.state)) {
             const stored = sessionState.project.variants[key]?.state;
             state = stored === "ready" ? "ready" : stored === "review" ? "needs listening review" :
-              stored === "failed" && key !== job.variant ? "failed" : key === job.variant ? job.state : "queued";
+              stored === "failed" && key !== job.variant ? "failed" :
+              key === job.variant || job.state === "cancelled" ? job.state : "queued";
           }
           variants.append(node("li", `${labelOf(key)} · ${state}`));
         }
@@ -428,9 +431,48 @@ async function speak() {
   } finally { $("talk").disabled = false; }
 }
 
+function updateTranscriptSave() {
+  const project = sessionState.project;
+  const draft = sessionState.transcriptDrafts.get(project?.id);
+  const count = draft?.edits.size || 0;
+  $("save-transcript").disabled = !count || Boolean(draft.saving) ||
+    project.jobs.some((job) => ["queued", "running", "paused", "pausing", "cancelling"].includes(job.state));
+  const label = $("transcript-drafts");
+  const message = count ? `${count} unsaved ${count === 1 ? "correction" : "corrections"}` : "";
+  if (label.textContent !== message) label.textContent = message;
+  label.hidden = !count;
+  for (const field of $("transcript").querySelectorAll("textarea")) field.readOnly = Boolean(draft?.saving);
+}
+
+async function saveTranscript() {
+  const id = sessionState.project.id;
+  const draft = sessionState.transcriptDrafts.get(id);
+  if (!draft?.edits.size || draft.saving) return;
+  draft.saving = true;
+  updateTranscriptSave();
+  try {
+    const edits = [...draft.edits].map(([clip, text]) => ({ clip, text }));
+    await api(`/api/voices/${id}/transcript`, "PATCH", { revision: draft.revision, edits });
+    sessionState.transcriptDrafts.delete(id);
+    if (sessionState.project?.id === id) {
+      await refresh();
+      await loadTranscript();
+      status(`Saved ${edits.length} transcript ${edits.length === 1 ? "correction" : "corrections"}.`);
+    }
+  } finally {
+    draft.saving = false;
+    updateTranscriptSave();
+  }
+}
+
 async function loadTranscript() {
+  const id = sessionState.project?.id;
+  if (!id) return;
   const offset = sessionState.transcriptOffset;
-  const result = await api(`${base()}/transcript?offset=${offset}`);
+  const request = ++sessionState.transcriptRequest;
+  const path = `/api/voices/${id}`;
+  const result = await api(`${path}/transcript?offset=${offset}`);
+  if (sessionState.project?.id !== id || request !== sessionState.transcriptRequest) return;
   if (!result.total) { $("transcript").replaceChildren(node("p", "Prepare a transcript to review the clips.")); return; }
   const content = [];
   const pagination = node("div", null, { className: "actions" });
@@ -440,18 +482,25 @@ async function loadTranscript() {
   content.push(pagination);
   for (const [index, clip] of result.clips.entries()) {
     const card = node("div", null, { className: "clip" });
-    const field = node("textarea", clip.text, { id: `clip-${clip.id}`, rows: 2 });
+    const draft = sessionState.transcriptDrafts.get(id);
+    const field = node("textarea", clip.text, { id: `clip-${clip.id}`, rows: 2,
+      value: draft?.edits.get(clip.id) ?? clip.text, readOnly: Boolean(draft?.saving) });
     const label = node("label", `Clip ${offset + index + 1} transcript`, { htmlFor: field.id });
     const actions = node("div", null, { className: "actions" });
-    const saved = button(`Save clip ${offset + index + 1} text`, async () => {
-      await api(`${base()}/transcript`, "PATCH", { clip: clip.id, text: field.value });
-      await refresh(); status("Transcript correction saved.");
+    field.addEventListener("input", () => {
+      const current = sessionState.transcriptDrafts.get(id) || { revision: result.revision, edits: new Map() };
+      if (field.value === clip.text) current.edits.delete(clip.id);
+      else current.edits.set(clip.id, field.value);
+      if (current.edits.size) sessionState.transcriptDrafts.set(id, current);
+      else sessionState.transcriptDrafts.delete(id);
+      updateTranscriptSave();
     });
-    actions.append(saved, audioControls(`${base()}/clips/${clip.id}`, `clip ${offset + index + 1}`, false));
+    actions.append(audioControls(`${path}/clips/${clip.id}`, `clip ${offset + index + 1}`, false));
     card.append(label, field, actions); content.push(card);
   }
   $("transcript").tabIndex = -1;
   $("transcript").replaceChildren(...content);
+  updateTranscriptSave();
 }
 
 function showExport(kind) {
@@ -536,6 +585,11 @@ function bind(id, event, task) {
 
 async function setup() {
   Object.assign(sessionState, await api("/api/session"));
+  let connection = new EventSource("/api/browser");
+  window.addEventListener("pagehide", () => connection.close());
+  window.addEventListener("pageshow", (event) => {
+    if (event.persisted) connection = new EventSource("/api/browser");
+  });
   $("language").replaceChildren(option("auto", "Detect automatically"),
     ...sessionState.languages.map((code) => option(code, languageName(code))).sort((a, b) => a.text.localeCompare(b.text)));
   for (const cancel of document.querySelectorAll("[data-close]")) cancel.addEventListener("click", () => cancel.closest("dialog").close());
@@ -581,6 +635,7 @@ async function setup() {
   bind("nvda-on", "click", () => manage("nvda-all", null, { enabled: true }));
   bind("nvda-off", "click", () => manage("nvda-all", null, { enabled: false }));
   bind("transcript-details", "toggle", () => { if ($("transcript-details").open) return loadTranscript(); });
+  bind("save-transcript", "click", saveTranscript);
   bind("open-transcript-export", "click", () => showExport("transcript"));
   bind("open-dataset-export", "click", () => showExport("dataset"));
   bind("unit-export", "click", () => showExport("units"));
@@ -607,6 +662,7 @@ async function setup() {
     askConfirm("Delete Voice", `Delete ${name}, its training material and all its variants from the app and NVDA?`, false,
       async () => {
         await api(`/api/voices/${id}`, "DELETE", { confirm: name });
+        sessionState.transcriptDrafts.delete(id);
         await updateVoices(); await selectVoice(""); status("Voice and all variants deleted.");
         return sessionState.voices.length ? $("voices") : $("new-voice");
       });

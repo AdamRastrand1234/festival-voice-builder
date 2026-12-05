@@ -4,11 +4,14 @@ from datetime import datetime, timezone
 import json
 from pathlib import Path
 from queue import Queue
-from threading import RLock, Thread
+from threading import Condition, RLock, Thread
 import time
 from uuid import uuid4
 
 from .transcribe import read_json, write_json
+
+STOPPING = {"pausing": "paused", "cancelling": "cancelled"}
+CHECKPOINTS_RETAINED = "Completed checkpoints and variants are retained."
 
 
 class JobInterrupted(Exception):
@@ -25,15 +28,20 @@ class Jobs:
         self.path.mkdir(exist_ok=True, parents=True)
         self.handler = handler
         self.lock = RLock()
+        self.finished = Condition(self.lock)
         self.pending = Queue()
         self.exports = Queue()
         self.jobs = {}
         self.last_write = {}
-        for state in self.path.glob("*.json"):
-            work = read_json(state)
-            if work["state"] in {"running", "pausing", "cancelling"}:
-                work["state"] = "paused" if work["state"] != "cancelling" else "cancelled"
-                work["detail"] = "Windows or the local service was restarted. Completed checkpoints are retained."
+        history = ((path, read_json(path)) for path in self.path.glob("*.json"))
+        for state, work in sorted(history, key=lambda saved: saved[1]["created"]):
+            if work["state"] == "cancelling" or (work["state"] == "cancelled" and work["stage"] != "Cancelled"):
+                work.update(state="cancelled", stage="Cancelled", detail=CHECKPOINTS_RETAINED,
+                            done=None, total=None)
+                write_json(state, work)
+            elif work["state"] in {"running", "pausing"}:
+                work.update(state="paused", detail="Windows or the local service was restarted. "
+                                                   "Completed checkpoints are retained.")
                 write_json(state, work)
             if work["state"] == "queued":
                 self._queue(work)
@@ -87,37 +95,62 @@ class Jobs:
 
     def control(self, id_, operation):
         transitions = {"pause": {"queued": "paused", "running": "pausing"},
-                       "cancel": {"queued": "cancelled", "paused": "cancelled", "running": "cancelling",
-                                  "pausing": "cancelling"},
                        "resume": {"paused": "queued", "failed": "queued"}}
         with self.lock:
-            previous = self.get(id_)
-            target = transitions.get(operation, {}).get(previous["state"])
+            work = self.jobs.get(id_)
+            if work is None:
+                raise ValueError("Unknown job.")
+            state = work["state"]
+            if operation == "cancel":
+                if state not in {"queued", "paused", "pausing", "running", "cancelling", "cancelled"}:
+                    raise ValueError(f"Cannot cancel a {state} job.")
+                self._cancel(work)
+                self.finished.wait_for(lambda: work["state"] != "cancelling", timeout=1.5)
+                return dict(work)
+            target = transitions.get(operation, {}).get(state)
             if not target:
-                raise ValueError(f"Cannot {operation} a {previous['state']} job.")
-            if (operation == "resume" and previous["state"] == "failed" and
-                    previous["action"] not in {"export", "units"} and self.busy(previous["project"])):
+                raise ValueError(f"Cannot {operation} a {state} job.")
+            if (operation == "resume" and state == "failed" and
+                    work["action"] not in {"export", "units"} and self.busy(work["project"])):
                 raise ValueError("There is another active job for that voice.")
-            work = self.jobs[id_]
             work["state"] = target
             if target == "pausing":
-                work["detail"] = "Pause requested. A native training step may need to reach its next checkpoint."
-            elif target == "cancelling":
-                work["detail"] = "Cancellation requested. Previously validated results are saved."
+                work["detail"] = "Stopping at the last completed checkpoint."
             if target == "queued":
                 work["detail"] = "Resuming from completed checkpoints."
                 self._queue(work)
             self._save(work)
             return dict(work)
 
+    def cancel_active(self):
+        with self.lock:
+            for work in self.jobs.values():
+                if work["state"] in {"queued", "running", "pausing"}:
+                    self._cancel(work)
+
+    def _cancel(self, work):
+        if work["state"] in {"queued", "paused"}:
+            self._stop(work, "cancelled")
+        elif work["state"] in {"running", "pausing"}:
+            work.update(state="cancelling", stage="Stopping the job", detail="", done=None, total=None)
+            self._save(work)
+
+    def _stop(self, work, state):
+        work.update(state=state, detail=CHECKPOINTS_RETAINED)
+        if state == "cancelled":
+            work.update(stage="Cancelled", done=None, total=None, ended=now())
+        self._save(work)
+        self.finished.notify_all()
+
     def check(self, id_):
         with self.lock:
             state = self.jobs[id_]["state"]
-            if state in {"pausing", "cancelling"}:
+            if state in STOPPING:
                 raise JobInterrupted(state)
 
     def report(self, id_, stage, done=None, total=None, **extra):
         with self.lock:
+            self.check(id_)
             work = self.jobs[id_]
             previous = work.get("stage")
             work.update(stage=stage, done=done, total=total)
@@ -146,15 +179,17 @@ class Jobs:
                                       lambda stage, done=None, total=None, **info:
                                       self.report(id_, stage, done, total, **info))
                 with self.lock:
+                    self.check(id_)
                     work.update(state="completed", result=result, ended=now())
                     self._save(work)
             except JobInterrupted as exc:
                 with self.lock:
-                    work.update(state="paused" if str(exc) == "pausing" else "cancelled",
-                                detail="Completed checkpoints and variants are retained.")
-                    self._save(work)
+                    self._stop(work, STOPPING.get(work["state"], STOPPING[str(exc)]))
             except Exception as exc:
                 with self.lock:
+                    if work["state"] in STOPPING:
+                        self._stop(work, STOPPING[work["state"]])
+                        continue
                     self._append(id_, str(exc))
                     work.update(state="failed", detail=str(exc)[-5000:], ended=now())
                     self._save(work)

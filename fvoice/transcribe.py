@@ -6,6 +6,7 @@ from itertools import chain, islice
 import json
 import os
 import re
+import sys
 import tempfile
 import time
 from pathlib import Path
@@ -471,21 +472,35 @@ def prepare_clips(source, output, destination, source_id, language="auto", vad=T
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("source", type=Path)
-    parser.add_argument("work", type=Path)
+    parser.add_argument("source", type=Path, nargs="?")
+    parser.add_argument("work", type=Path, nargs="?")
     parser.add_argument("--model", type=Path, required=True)
     parser.add_argument("--device", choices=("auto", "cpu", "cuda"), default="auto")
-    parser.add_argument("--batch", type=int, default=4)
+    parser.add_argument("--batch", type=int)
     parser.add_argument("--language", choices=["auto", *LANGUAGES], default="auto")
     parser.add_argument("--limit", type=int)
     parser.add_argument("--clips", type=Path)
+    parser.add_argument("--source-id", default="recording")
     parser.add_argument("--no-vad", action="store_true")
+    parser.add_argument("--proof-session", action="store_true")
     options = parser.parse_args()
+    if not options.proof_session and (options.source is None or options.work is None):
+        parser.error("Provide the source and work paths for transcription.")
     model = Parakeet(options.model, options.device)
-    transcribe(options.source, options.work, model, options.batch if model.device == "cuda" else 1,
-               options.limit)
+    if options.proof_session:
+        for line in sys.stdin:
+            path, reference = json.loads(line)
+            try:
+                reply = {"proof": check_speech(model, path, reference)}
+            except (RuntimeError, ValueError, OSError) as exc:
+                reply = {"proof_error": str(exc)}
+            print(json.dumps(reply, ensure_ascii=True), flush=True)
+        return
+    batch = (options.batch or model.batch_size()) if model.device == "cuda" else 1
+    transcribe(options.source, options.work, model, batch, options.limit)
+    del model
     if options.clips:
-        prepare_clips(options.source, options.work, options.clips, "recording", options.language,
+        prepare_clips(options.source, options.work, options.clips, options.source_id, options.language,
                       not options.no_vad)
 
 

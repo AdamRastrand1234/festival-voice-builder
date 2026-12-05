@@ -19,6 +19,8 @@ You can train variants of the same voice project with CLUNITS, Multisyn, Hybrid 
 
 Use **Voice Settings → Manage Variants** to enable completed variants for **Festival Speech Synthesizer** in NVDA. In NVDA, **Voice** selects the project and **Variant** selects the trained model by method. Models trained with earlier quality settings show their original quality label. **Delete Voice** in the web interface removes the project and all its variants. The [quick-start guide](START-HERE.txt) explains how to install the add-on in the portable copy of NVDA.
 
+Use **Cancel voice build** to stop training and keep completed checkpoints and variants. Closing the last Festival browser tab cancels active web jobs. In **Review Transcript**, you can edit clips across several pages and save the corrections together with **Save All**.
+
 ## Portable installation
 
 Speech recognition, training, and synthesis run locally after installation. Dependencies, models, and voice projects are stored in the application folder. Close the portable copy of NVDA and run `stop.bat` before moving or deleting the folder.

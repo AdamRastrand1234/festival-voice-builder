@@ -83,9 +83,11 @@
         <details id="transcript-details">
           <summary>Review Transcript</summary>
           <div class="actions">
+            <button type="button" id="save-transcript" class="primary" disabled>Save All</button>
             <button type="button" id="open-transcript-export">Export Transcript</button>
             <button type="button" id="open-dataset-export">Export LJSpeech Dataset</button>
           </div>
+          <p id="transcript-drafts" aria-live="polite" hidden></p>
           <div id="transcript"></div>
         </details>
         <details id="variants-details">
