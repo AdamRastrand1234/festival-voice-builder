@@ -15,7 +15,9 @@ The app is intended for Windows 11 and Windows 10 version 2004 or later, on x64.
 
 ## Voice variants and NVDA
 
-You can train variants of the same voice project with CLUNITS, Multisyn, Hybrid Unit Selection, Standard ClusterGen, Random Forest ClusterGen, and HMM/HTS. Each method trains one variant at Maximum Quality. Compare variants using the same text to hear how the methods sound with your recording.
+You can train variants of the same voice project with CLUNITS, Multisyn, Hybrid Unit Selection, Neural Unit Selection, Standard ClusterGen, Random Forest ClusterGen, and HMM/HTS. Each method trains one variant at Maximum Quality. Compare variants using the same text to hear how the methods sound with your recording.
+
+**Neural Unit Selection** uses the Hybrid unit bank and acoustic search. It learns to reconstruct masked intervals in continuous speech using the phonetic context and the audio on both sides. At a join between noncontiguous recordings, it reconstructs a short stretch of waveform and blends it at both edges. It copies the selected audio sample for sample outside those windows. [Inter-segment joining](https://www.isca-archive.org/interspeech_2014/sorin14_interspeech.pdf), [Masked speech editing](https://arxiv.org/abs/2410.03719)
 
 Use **Voice Settings → Manage Variants** to enable completed variants for **Festival Speech Synthesizer** in NVDA. In NVDA, **Voice** selects the project and **Variant** selects the trained model by method. Models trained with earlier quality settings show their original quality label. **Delete Voice** in the web interface removes the project and all its variants. The [quick-start guide](START-HERE.txt) explains how to install the add-on in the portable copy of NVDA.
 

@@ -23,6 +23,7 @@ METHODS = {
     "clunits": {"name": "CLUNITS / Cluster Unit Selection", "family": "Unit Selection", "units": True},
     "multisyn": {"name": "Multisyn Unit Selection", "family": "Unit Selection", "units": True},
     "hybrid": {"name": "Hybrid Unit Selection", "family": "Unit Selection", "units": True},
+    "neural": {"name": "Neural Unit Selection", "family": "Unit Selection", "units": True},
     "cluster": {"name": "Standard ClusterGen", "family": "ClusterGen", "units": False},
     "cluster-rf": {"name": "Random Forest ClusterGen", "family": "ClusterGen", "units": False},
     "hts": {"name": "HMM / HTS", "family": "HMM / HTS", "units": False},

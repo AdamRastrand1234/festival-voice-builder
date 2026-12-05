@@ -562,9 +562,13 @@ def chunks(text):
 
 
 def synthesize(work, method, profile, text, destination, language, inventory):
-    if method == "hybrid":
+    if method in {"hybrid", "neural"}:
         from hybrid import speak_hybrid
-        return speak_hybrid(work, profile, text, destination, language, inventory)
+        join_model = None
+        if method == "neural":
+            from neural import load_join_model
+            join_model = load_join_model(work)
+        return speak_hybrid(work, profile, text, destination, language, inventory, join_model=join_model)
     if method == "hts":
         from hts_voice import speak_hts
         return speak_hts(work, profile, text, destination, language, inventory)
@@ -657,6 +661,9 @@ def train(args):
     elif args.method == "hybrid":
         from hybrid import build_hybrid
         build_hybrid(work, aligned, args.profile)
+    elif args.method == "neural":
+        from neural import build_neural
+        build_neural(work, aligned, args.profile)
     elif args.method == "hts":
         from hts_voice import build_hts
         build_hts(work, aligned, args.profile)
@@ -733,7 +740,7 @@ def command_line():
     for name in ("train", "speak", "units", "remove"):
         command = commands.add_parser(name)
         command.add_argument("voice")
-        command.add_argument("method", choices=("clunits", "multisyn", "hybrid", "cluster", "cluster-rf", "hts"))
+        command.add_argument("method", choices=("clunits", "multisyn", "hybrid", "neural", "cluster", "cluster-rf", "hts"))
         command.add_argument("profile", choices=("maximum",) if name == "train" else CLUNIT_PROFILES)
         command.add_argument("--generation")
         if name == "train":
@@ -782,7 +789,7 @@ def command_line():
     if not (work / "model.json").is_file():
         raise ValueError("This voice variant has not passed synthesis validation.")
     if args.action == "units":
-        if args.method not in {"clunits", "multisyn", "hybrid"}:
+        if args.method not in {"clunits", "multisyn", "hybrid", "neural"}:
             raise ValueError("This synthesis method has no recorded audio units.")
         from unit_index import unit_index
         count = unit_index(work, address / "alignment", args.method, args.output)

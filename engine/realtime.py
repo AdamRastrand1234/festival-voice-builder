@@ -117,9 +117,13 @@ def main(args):
     lookup = Pronouncer(source["language"])
     festival = None
     try:
-        if method == "hybrid":
+        join_model = None
+        if method in {"hybrid", "neural"}:
             from hybrid import hybrid_frontend, load_hybrid_voice, speak_hybrid
             loaded = load_hybrid_voice(work)
+            if method == "neural":
+                from neural import load_join_model
+                join_model = load_join_model(work)
             festival = Festival(work, hybrid_frontend(), heap=8000000)
         elif method != "hts":
             festival = Festival(work, voice_settings(work, method, profile))
@@ -133,9 +137,9 @@ def main(args):
                 pitch = int(request.get("pitch", 50))
                 with tempfile.TemporaryDirectory(prefix="fvb-realtime-", dir=work) as temporary:
                     wav = Path(temporary) / "speech.wav"
-                    if method == "hybrid":
+                    if method in {"hybrid", "neural"}:
                         speak_hybrid(work, profile, request["text"], wav, source["language"], source["inventory"],
-                                     loaded=loaded, frontend=festival.run, lookup=lookup)
+                                     loaded=loaded, frontend=festival.run, lookup=lookup, join_model=join_model)
                     elif festival:
                         speech(festival, work, request["text"], lookup, source["inventory"], wav)
                     else:

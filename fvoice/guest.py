@@ -164,7 +164,9 @@ def run_remote(client, args, stdin=None, stdout=None, stderr=None, deadline=None
     def input_copy():
         try:
             if stdin is not None:
-                while block := stdin.read1(65536):
+                # The command can exit while the control pipe is still open.
+                # Keep the daemon reader off Python's buffered stdin lock.
+                while block := os.read(stdin.fileno(), 65536):
                     channel.sendall(block)
         except (OSError, EOFError):
             pass

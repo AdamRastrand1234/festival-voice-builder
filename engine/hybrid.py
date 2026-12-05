@@ -107,21 +107,31 @@ def measure_period(pitch_range, center):
 
 
 def encode_predictors(context, flags, count):
-    result = np.zeros((len(context), 5 * count + 4), dtype=np.float32)
+    slots = context.shape[1]
+    result = np.zeros((len(context), slots * count + flags.shape[1]), dtype=np.float32)
     rows = np.arange(len(context))[:, None]
-    result[rows, 5 * 0 + np.arange(5) * count + context] = 1.0
-    result[:, 5 * count:] = flags
+    result[rows, np.arange(slots) * count + context] = 1.0
+    result[:, slots * count:] = flags
     return result
 
 
-def fit(features, flags, targets, clips, phone_count, hidden, epochs):
+def validation_mask(clips):
+    groups = np.unique(clips)
+    return np.isin(clips, groups[::10]) if len(groups) > 1 else np.arange(len(clips)) % 10 == 0
+
+
+def fit(features, flags, targets, clips, phone_count, hidden, epochs,
+        stage="Training the hybrid acoustic and duration network"):
     rng = np.random.default_rng(907)
-    train = np.flatnonzero(clips % 10 != 0)
-    test = np.flatnonzero(clips % 10 == 0)
+    if len(clips) < 2:
+        raise ValueError("The recording yielded too few acoustic examples for training.")
+    validation = validation_mask(clips)
+    train = np.flatnonzero(~validation)
+    test = np.flatnonzero(validation)
     mean = np.mean(targets[train], axis=0)
     scale = np.maximum(np.std(targets[train], axis=0), 0.12)
     target = (targets - mean) / scale
-    sizes = [5 * phone_count + flags.shape[1], hidden, hidden, target.shape[1]]
+    sizes = [features.shape[1] * phone_count + flags.shape[1], hidden, hidden, target.shape[1]]
     weights = [rng.normal(0, np.sqrt(2 / size), (size, width)).astype(np.float32)
                for size, width in zip(sizes, sizes[1:])]
     biases = [np.zeros(size, dtype=np.float32) for size in sizes[1:]]
@@ -152,7 +162,7 @@ def fit(features, flags, targets, clips, phone_count, hidden, epochs):
                 value -= learning_rate * (m1 / (1 - 0.9**iteration)) / (np.sqrt(m2 / (1 - 0.999**iteration)) + 1e-7)
         if epoch == 0 or (epoch + 1) % 4 == 0 or epoch == epochs - 1:
             from voice import emit
-            emit("Training the hybrid acoustic and duration network", done=epoch + 1, total=epochs)
+            emit(stage, done=epoch + 1, total=epochs)
     validation = encode_predictors(features[test], flags[test], phone_count)
     expected = target[test]
     predicted = predict(validation, weights, biases)
@@ -345,7 +355,8 @@ def load_hybrid_voice(work):
     return model_info, index, database, weights, biases
 
 
-def speak_hybrid(work, profile, text, destination, language, phone_inventory, *, loaded=None, frontend=None, lookup=None):
+def speak_hybrid(work, profile, text, destination, language, phone_inventory, *, loaded=None, frontend=None,
+                 lookup=None, join_model=None):
     from voice import check_wave, chunks, tool
 
     start = time.monotonic()
@@ -354,6 +365,7 @@ def speak_hybrid(work, profile, text, destination, language, phone_inventory, *,
     lookup = lookup or Pronouncer(language)
     destination.parent.mkdir(exist_ok=True, parents=True)
     staged = destination.with_suffix(".part")
+    repairs = {}
     with tempfile.TemporaryDirectory(prefix="hybrid-", dir=work) as temporary:
         directory = Path(temporary)
         script = [] if frontend else hybrid_frontend()
@@ -384,13 +396,19 @@ def speak_hybrid(work, profile, text, destination, language, phone_inventory, *,
                 flags = np.asarray([(half, *row[3:]) for row in phonetics for half in range(2)], dtype=np.int8)
                 predicted = predict(encode_predictors(context, flags, len(index)), weights, biases)
                 sequence = select_units(database, context, flags, predicted, limit)
-                pcm = render_selection(work, database, sequence, model_info["files"], periods)
+                if join_model is None:
+                    pcm = render_selection(work, database, sequence, model_info["files"], periods)
+                else:
+                    from neural import render_neural
+                    pcm, stats = render_neural(work, database, sequence, context, model_info["files"], join_model)
+                    for name, value in stats.items():
+                        repairs[name] = repairs.get(name, 0) + value
                 writer.writeframes(pcm.tobytes())
                 if number + 1 < len(paths):
                     writer.writeframes(b"\0" * (RATE // 12 * 2))
     metrics = check_wave(staged, minimum_frames=RATE // (100 if frontend else 4))
     staged.replace(destination)
-    return {**metrics, "elapsed": round(time.monotonic() - start, 3), "sentences": len(paths)}
+    return {**metrics, **repairs, "elapsed": round(time.monotonic() - start, 3), "sentences": len(paths)}
 
 
 def export_candidates(work, translations):
