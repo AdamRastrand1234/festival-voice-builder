@@ -1,8 +1,10 @@
 """Acoustic-model-guided half-phone selection with pitch-synchronous spectral joins."""
 
+from contextlib import nullcontext
 from functools import lru_cache
 import json
 from pathlib import Path
+import shutil
 import tempfile
 import time
 import wave
@@ -245,6 +247,23 @@ def build_hybrid(work, aligned, profile):
     checkpoint(work, "Fitting the hybrid acoustic network", fit_network)
 
 
+def build_neural_bank(work, aligned, profile):
+    from voice import checkpoint, make_model_tree
+
+    hybrid = aligned.parent / "hybrid" / profile
+    files = ("hybrid.json", "recorded-units.npz", "network.npz")
+    if not (hybrid / "model.json").is_file() or not all((hybrid / name).is_file() for name in files):
+        build_hybrid(work, aligned, profile)
+        return
+
+    def copy_bank():
+        make_model_tree(work, aligned, "clunits")
+        for name in files:
+            shutil.copyfile(hybrid / name, work / name)
+
+    checkpoint(work, "Reusing the trained Hybrid unit bank", copy_bank)
+
+
 def select_units(database, context, flags, predicted, limit):
     choices = []
     losses = []
@@ -358,20 +377,22 @@ def load_hybrid_voice(work):
 
 
 def speak_hybrid(work, profile, text, destination, language, phone_inventory, *, loaded=None, frontend=None,
-                 lookup=None, join_model=None):
+                 lookup=None, conditioning=False):
     from voice import check_wave, chunks, tool
 
     start = time.monotonic()
     model_info, index, database, weights, biases = loaded or load_hybrid_voice(work)
     _, _, limit, periods = PROFILES[profile]
     lookup = lookup or Pronouncer(language)
-    if join_model is not None:
+    if conditioning:
+        from conditioning import Conditioning
+
+        acoustic = Conditioning(work, database, model_info["files"])
         sonorants = CATEGORIES["n"] + CATEGORIES["l"] + CATEGORIES["r"]
         voiced_phones = [index[symbol] for phone, symbol in phone_inventory.items() if symbol in index and
                          (is_vowel(phone) or (base_sound(phone) in sonorants and base_sound(phone) not in VOICELESS))]
     destination.parent.mkdir(exist_ok=True, parents=True)
     staged = destination.with_suffix(".part")
-    repairs = {}
     with tempfile.TemporaryDirectory(prefix="hybrid-", dir=work) as temporary:
         directory = Path(temporary)
         script = [] if frontend else hybrid_frontend()
@@ -392,8 +413,9 @@ def speak_hybrid(work, profile, text, destination, language, phone_inventory, *,
             file = directory / "frontend.scm"
             file.write_text("\n".join(script), encoding="ascii")
             tool(work, f"predict-{directory.name}", "festival", "--heap", "8000000", "-b", file)
-        with wave.open(str(staged), "wb") as writer:
-            writer.setparams((1, 2, RATE, 0, "NONE", "not compressed"))
+        with (nullcontext() if conditioning else wave.open(str(staged), "wb")) as writer:
+            if writer:
+                writer.setparams((1, 2, RATE, 0, "NONE", "not compressed"))
             for number, path in enumerate(paths):
                 phonetics = list(contextual_phones(phones_from_file(path), index))
                 if not phonetics:
@@ -402,21 +424,22 @@ def speak_hybrid(work, profile, text, destination, language, phone_inventory, *,
                 flags = np.asarray([(half, *row[3:]) for row in phonetics for half in range(2)], dtype=np.int8)
                 predicted = predict(encode_predictors(context, flags, len(index)), weights, biases)
                 sequence = select_units(database, context, flags, predicted, limit)
-                if join_model is None:
-                    pcm = render_selection(work, database, sequence, model_info["files"], periods)
-                else:
-                    from neural import render_neural
+                if conditioning:
                     voiced = np.isin(context[:, 2], voiced_phones)
-                    pcm, stats = render_neural(work, database, sequence, context, predicted, model_info["files"],
-                                               voiced, join_model)
-                    for name, value in stats.items():
-                        repairs[name] = repairs.get(name, 0) + value
-                writer.writeframes(pcm.tobytes())
-                if number + 1 < len(paths):
-                    writer.writeframes(b"\0" * (RATE // 12 * 2))
-    metrics = check_wave(staged, minimum_frames=RATE // (100 if frontend else 4))
-    staged.replace(destination)
-    return {**metrics, **repairs, "elapsed": round(time.monotonic() - start, 3), "sentences": len(paths)}
+                    acoustic.add_selection(sequence, voiced)
+                    if number + 1 < len(paths):
+                        acoustic.add_pause()
+                else:
+                    pcm = render_selection(work, database, sequence, model_info["files"], periods)
+                    writer.writeframes(pcm.tobytes())
+                    if number + 1 < len(paths):
+                        writer.writeframes(b"\0" * (RATE // 12 * 2))
+    if conditioning:
+        metrics = acoustic.save(destination)
+    else:
+        metrics = check_wave(staged, minimum_frames=RATE // (100 if frontend else 4))
+        staged.replace(destination)
+    return {**metrics, "elapsed": round(time.monotonic() - start, 3), "sentences": len(paths)}
 
 
 def export_candidates(work, translations):

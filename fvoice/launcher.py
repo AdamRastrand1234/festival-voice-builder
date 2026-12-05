@@ -18,6 +18,7 @@ import webbrowser
 from .install_model import FILES as MODEL_FILES, SIZE as MODEL_SIZE
 from .media import DATA, ROOT, RUNTIME
 from .transcribe import read_json, write_json
+from .vocoder import CHECKPOINT as VOCOS_CHECKPOINT, SIZE as VOCOS_SIZE
 
 OPENER = build_opener(ProxyHandler({}))
 LOOPBACK = re.compile(r"http://127\.0\.0\.1:[0-9]{1,5}\Z")
@@ -27,6 +28,7 @@ RUNTIME_FILES = (
     "python-packages/soundfile.py", "python-packages/langid/__init__.py",
     "python-packages/silero_vad/data/silero_vad.jit", "python-packages/huggingface_hub/__init__.py",
     "python-packages/tokenizers/__init__.py", "python-packages/torchaudio/__init__.py",
+    "python-packages/vocos/__init__.py", "python-packages/encodec/__init__.py",
     "python-packages/transformers/models/parakeet/modeling_parakeet.py", "python-packages/torch/lib/torch_cpu.dll",
     "python-packages/paramiko/__init__.py", "python-packages/pycdlib/__init__.py",
     "vm/qemu/qemu-system-x86_64.exe", "vm/qemu/qemu-img.exe", "vm/qemu/share/edk2-x86_64-code.fd",
@@ -38,10 +40,10 @@ RUNTIME_FILES = (
 
 def check_installation():
     checkpoint = RUNTIME / "parakeet-v3/model.safetensors"
-    resources = [checkpoint, *(RUNTIME / "parakeet-v3" / name for name in MODEL_FILES),
+    resources = [checkpoint, VOCOS_CHECKPOINT, *(RUNTIME / "parakeet-v3" / name for name in MODEL_FILES),
                  *(RUNTIME / name for name in RUNTIME_FILES),
                  *(ROOT / name for name in ("web/index.html", "web/app.js", "web/style.css", "engine/voice.py",
-                                            "engine/neural.py", "engine/phrasing.py",
+                                            "engine/conditioning.py", "fvoice/vocoder.py",
                                             "FestivalSpeechSynthesizer.nvda-addon"))]
     for path in resources:
         try:
@@ -50,6 +52,8 @@ def check_installation():
             ready = S_ISREG(details.st_mode) and details.st_size >= minimum
             if path == checkpoint:
                 ready = ready and details.st_size == MODEL_SIZE
+            elif path == VOCOS_CHECKPOINT:
+                ready = ready and details.st_size == VOCOS_SIZE
         except OSError:
             ready = False
         if not ready:

@@ -7,7 +7,7 @@ That is the idea behind Festival Voice Builder. Upload an audio file, choose **B
 ## Getting started on Windows
 
 1. Select **Code → Download ZIP** on GitHub and extract the entire ZIP into its own folder on a local drive.
-2. Run **`install.bat`**. The first installation needs an internet connection and downloads the required components into that folder, including Festival, NVIDIA Parakeet, and a separate portable copy of NVDA. If a download is interrupted, run `install.bat` again to resume it.
+2. Run **`install.bat`**. The installer needs an internet connection to download Festival, NVIDIA Parakeet, Vocos, and a separate portable copy of NVDA into that folder. If a download is interrupted, run `install.bat` again.
 3. When installation is complete, run **`run.bat`** to open the app in your default browser. If installation is incomplete, the launcher immediately displays an error and asks you to run `install.bat`.
 4. Choose **New Voice**, upload a recording, and select **Build Voice**. After training, you can compare variants in **Type & Talk** and download the audio as WAV files.
 
@@ -17,7 +17,7 @@ The app is intended for Windows 11 and Windows 10 version 2004 or later, on x64.
 
 You can train variants of the same voice project with CLUNITS, Multisyn, Hybrid Unit Selection, Neural Unit Selection, Standard ClusterGen, Random Forest ClusterGen, and HMM/HTS. Each method trains one variant at Maximum Quality. Compare variants using the same text to hear how the methods sound with your recording.
 
-**Neural Unit Selection** uses the Hybrid unit bank and acoustic search. It plans duration, pitch, level, and timbre across voiced spans of the phrase. The renderer re-times actual recorded periods on a common pitch clock to carry the sound through joins. It preserves the timing of stops and fricatives and uses the learned local reconstruction for splices outside that pitch-synchronous path. [Pitch-synchronous waveform processing](https://www.sciencedirect.com/science/article/pii/016763939090021Z), [Exemplar-based waveform generation](https://www.isca-archive.org/interspeech_2018/watts18_interspeech.html)
+**Neural Unit Selection** uses the Hybrid unit bank and acoustic search. It builds a continuous mel spectrogram from the selected recording spans, treating each source separately where they meet. The Vocos neural vocoder reconstructs the complete utterance, including phase. The selected recordings still determine pronunciation, timing, and voice character. After an update, run `install.bat` to install the local vocoder. Existing Neural Unit Selection voices can synthesize new speech with it from their saved unit banks. [Vocos](https://github.com/gemelo-ai/vocos)
 
 Use **Voice Settings → Manage Variants** to enable completed variants for **Festival Speech Synthesizer** in NVDA. In NVDA, **Voice** selects the project and **Variant** selects the trained model by method. Models trained with earlier quality settings show their original quality label. **Delete Voice** in the web interface removes the project and all its variants. The [quick-start guide](START-HERE.txt) explains how to install the add-on in the portable copy of NVDA.
 

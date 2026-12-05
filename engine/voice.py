@@ -564,11 +564,10 @@ def chunks(text):
 def synthesize(work, method, profile, text, destination, language, inventory):
     if method in {"hybrid", "neural"}:
         from hybrid import speak_hybrid
-        join_model = None
-        if method == "neural":
-            from neural import load_join_model
-            join_model = load_join_model(work)
-        return speak_hybrid(work, profile, text, destination, language, inventory, join_model=join_model)
+
+        if method == "neural" and destination.suffix != ".npz":
+            raise ValueError("Neural Unit Selection expects an .npz destination for Vocos conditioning.")
+        return speak_hybrid(work, profile, text, destination, language, inventory, conditioning=method == "neural")
     if method == "hts":
         from hts_voice import speak_hts
         return speak_hts(work, profile, text, destination, language, inventory)
@@ -644,6 +643,8 @@ def project_address(identifier):
 
 
 def train(args):
+    if args.method == "neural" and (not args.proof or args.proof.suffix != ".npz"):
+        raise ValueError("Use --proof with an .npz destination for Neural Unit Selection.")
     address = project_address(args.voice)
     aligned = address / "alignment"
     work = variant_address(address, args.method, args.profile, args.generation)
@@ -658,12 +659,11 @@ def train(args):
     elif args.method == "multisyn":
         from multisyn import build_multisyn
         build_multisyn(work, aligned, args.profile)
-    elif args.method == "hybrid":
-        from hybrid import build_hybrid
-        build_hybrid(work, aligned, args.profile)
-    elif args.method == "neural":
-        from neural import build_neural
-        build_neural(work, aligned, args.profile)
+    elif args.method in {"hybrid", "neural"}:
+        from hybrid import build_hybrid, build_neural_bank
+
+        builder = build_neural_bank if args.method == "neural" else build_hybrid
+        builder(work, aligned, args.profile)
     elif args.method == "hts":
         from hts_voice import build_hts
         build_hts(work, aligned, args.profile)
@@ -674,13 +674,15 @@ def train(args):
     if not sentence:
         raise ValueError("This language requires a new validation sentence in the target language.")
     emit("Validating speech from new text")
-    metrics = synthesize(work, args.method, args.profile, sentence, work / "verified.wav", args.language,
-                         source["inventory"])
-    if args.proof:
-        shutil.copyfile(work / "verified.wav", args.proof)
+    neural = args.method == "neural"
+    output = args.proof if neural else work / "verified.wav"
+    metrics = synthesize(work, args.method, args.profile, sentence, output, args.language, source["inventory"])
+    if args.proof and not neural:
+        shutil.copyfile(output, args.proof)
     record_json(work / "model.json", {"method": args.method, "profile": args.profile,
                 "language": args.language, "metrics": metrics, "clips": len(source["files"])})
-    emit("Trained voice produced a valid WAV", **metrics, clips=len(source["files"]))
+    stage = "Selected recording spans for Vocos validation" if neural else "Trained voice produced a valid WAV"
+    emit(stage, **metrics, clips=len(source["files"]))
 
 
 def export_alignment(aligned, destination):

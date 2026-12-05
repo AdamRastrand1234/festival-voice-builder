@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 import shutil
 import sys
+from tempfile import TemporaryDirectory
 from threading import RLock
 from uuid import uuid4
 
@@ -466,10 +467,21 @@ class Projects:
                 suffix = f"-{job_id[:8]}" if generation else ""
                 proof = directory / f"{method}-{quality}{suffix}-proof.wav"
                 try:
-                    result = run_engine("train", data["engine_id"], method, quality, data["language"],
-                                        linux_path(directory / "clips.jsonl"), linux_path(prepared_wavs(data)),
-                                        "--proof", linux_path(proof), "--alignment", linux_path(directory / "phones.jsonl"),
-                                        "--check-text", reference, *generation, check=check, report=report)
+                    args = ("train", data["engine_id"], method, quality, data["language"],
+                            linux_path(directory / "clips.jsonl"), linux_path(prepared_wavs(data)),
+                            "--alignment", linux_path(directory / "phones.jsonl"), "--check-text", reference, *generation)
+                    if method == "neural":
+                        with TemporaryDirectory(prefix="vocos-proof-", dir=directory) as temporary:
+                            features = Path(temporary) / "proof.npz"
+                            result = run_engine(*args, "--proof", linux_path(features), check=check, report=report)
+                            report("Reconstructing the validation speech with Vocos", variant=key)
+                            staged = features.with_suffix(".wav")
+                            result.update(run_progress([sys.executable, "-m", "fvoice.vocoder", "--render",
+                                                        str(features), str(staged)], check, report))
+                            check()
+                            staged.replace(proof)
+                    else:
+                        result = run_engine(*args, "--proof", linux_path(proof), check=check, report=report)
                     if not proof.is_file():
                         raise RuntimeError("The newly trained voice did not pass WAV validation.")
                     report(f"Checking intelligibility of {label}", variant=key)
@@ -521,8 +533,18 @@ class Projects:
         path = destination or directory / f"{sample}.wav"
         try:
             document.write_text(text, encoding="utf-8")
-            stats = run_engine("speak", variant["engine_id"], variant["method"], variant["profile"],
-                               linux_path(document), linux_path(path), *variant_args(variant))
+            args = ("speak", variant["engine_id"], variant["method"], variant["profile"], linux_path(document))
+            if variant["method"] == "neural":
+                from .vocoder import render
+
+                with TemporaryDirectory(prefix="vocos-speech-", dir=directory) as temporary:
+                    features = Path(temporary) / "speech.npz"
+                    stats = run_engine(*args, linux_path(features), *variant_args(variant))
+                    staged = features.with_suffix(".wav")
+                    stats.update(render(features, staged))
+                    staged.replace(path)
+            else:
+                stats = run_engine(*args, linux_path(path), *variant_args(variant))
         finally:
             document.unlink(missing_ok=True)
         if destination is None:
