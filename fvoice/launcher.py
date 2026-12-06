@@ -46,7 +46,7 @@ def check_installation():
                  *(ROOT / name for name in ("web/index.html", "web/app.js", "web/style.css", "engine/voice.py",
                                             "engine/conditioning.py", "engine/coarticulation_bank.py",
                                             "fvoice/vocoder.py", "fvoice/acoustic.py", "fvoice/coarticulation.py",
-                                            "fvoice/phrase_model.py", "fvoice/voice_vocoder.py",
+                                            "fvoice/phrase_model.py", "fvoice/voice_vocoder.py", "fvoice/clarity.py",
                                             "FestivalSpeechSynthesizer.nvda-addon"))]
     for path in resources:
         try:

@@ -199,12 +199,14 @@ def mapped_positions(original, adapted):
 
 
 @torch.inference_mode()
-def reconstruct(model, pcm, spans, origins, units, phrases, *, steps=FLOW_STEPS, variation=.17):
+def reconstruct(model, pcm, spans, origins, units, phrases, *, steps=FLOW_STEPS, variation=.17,
+                include_durations=False):
     device = model.center.device
     edges = np.r_[0, np.cumsum(units[:, 0])]
     size = int(edges[-1])
     result = np.full((len(frame_positions(size)), MELS), np.log(1e-7), dtype=np.float32)
     positions = frame_positions(size)
+    durations = units[:, 0].copy()
     planned_phrases = []
     selected_positions = []
     for begin, end in zip(phrases, np.r_[phrases[1:], len(units)]):
@@ -220,11 +222,12 @@ def reconstruct(model, pcm, spans, origins, units, phrases, *, steps=FLOW_STEPS,
         source = torch.as_tensor(unit_features(phrase), device=device).unsqueeze(0)
         timing = model.timing(label, source)[0].cpu().numpy()
         planned = adjust_lengths(phrase, timing)
+        durations[begin:begin + limit] = planned[:, 0]
         sample_map = mapped_positions(phrase[:, 0], planned[:, 0]) + edges[begin]
         planned_phrases.append((begin, limit, planned))
         selected_positions.append(sample_map)
     if not planned_phrases:
-        return result
+        return (result, durations) if include_durations else result
     observed = selected_recordings(pcm, spans, origins, np.concatenate(selected_positions))
     offset = 0
     for (begin, limit, planned), source in zip(planned_phrases, selected_positions):
@@ -236,7 +239,7 @@ def reconstruct(model, pcm, spans, origins, units, phrases, *, steps=FLOW_STEPS,
         first, last = np.searchsorted(positions, [edges[begin], edges[begin + limit]], side="left")
         alignment = (positions[first:last] - edges[begin]) / (positions[1] - positions[0])
         result[first:last] = interpolate(mel, alignment)
-    return result
+    return (result, durations) if include_durations else result
 
 
 @torch.inference_mode()

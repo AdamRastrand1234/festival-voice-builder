@@ -218,6 +218,7 @@ def render(source, destination, *, minimum_frames=OUTPUT_RATE // 100, acoustic=N
         model = _vocoder()
     extra = {}
     head = None
+    duration_plan = None
     if acoustic:
         origins, units, phrases = timing
         if (origins.shape != (len(spans),) or units.ndim != 2 or units.shape[1] != 8 or
@@ -230,7 +231,8 @@ def render(source, destination, *, minimum_frames=OUTPUT_RATE // 100, acoustic=N
         if version == PHRASE_MODEL_VERSION:
             from .phrase_model import reconstruct
 
-            mel = reconstruct(acoustic_model, pcm, spans, origins, units, phrases)
+            mel, duration_plan = reconstruct(acoustic_model, pcm, spans, origins, units, phrases,
+                                             include_durations=True)
             head = getattr(acoustic_model, "waveform_head", None)
         else:
             from .acoustic import selected_recordings
@@ -244,6 +246,11 @@ def render(source, destination, *, minimum_frames=OUTPUT_RATE // 100, acoustic=N
         mel, length = condition(pcm, spans)
     wave24 = model.decode(mel, head=head)[:length]
     samples = resample_poly(wave24, DOWN, UP)[:int(spans[:, 1].sum())]
+    if duration_plan is not None and len(samples) >= minimum_frames:
+        from .clarity import restore_clarity
+
+        samples = restore_clarity(samples, pcm, spans, units, duration_plan)
+        extra["recording_clarity"] = True
     limit = float(np.max(np.abs(samples)))
     if not np.isfinite(limit) or len(samples) < minimum_frames:
         raise RuntimeError("Vocos returned invalid or too short speech.")
