@@ -643,8 +643,8 @@ def project_address(identifier):
 
 
 def train(args):
-    if args.method == "neural" and (not args.proof or args.proof.suffix != ".npz"):
-        raise ValueError("Use --proof with an .npz destination for Neural Unit Selection.")
+    if args.method == "neural" and (not args.proof or args.proof.suffix != ".npz" or not args.corpus):
+        raise ValueError("Neural Unit Selection needs destinations for conditioning and coarticulation data.")
     address = project_address(args.voice)
     aligned = address / "alignment"
     work = variant_address(address, args.method, args.profile, args.generation)
@@ -659,11 +659,16 @@ def train(args):
     elif args.method == "multisyn":
         from multisyn import build_multisyn
         build_multisyn(work, aligned, args.profile)
-    elif args.method in {"hybrid", "neural"}:
-        from hybrid import build_hybrid, build_neural_bank
+    elif args.method == "hybrid":
+        from hybrid import build_hybrid
 
-        builder = build_neural_bank if args.method == "neural" else build_hybrid
-        builder(work, aligned, args.profile)
+        build_hybrid(work, aligned, args.profile)
+    elif args.method == "neural":
+        from coarticulation_bank import export_corpus
+        from hybrid import build_neural_bank
+
+        build_neural_bank(work, aligned, args.profile, args.hybrid_generation)
+        export_corpus(work, args.profile, args.corpus, emit)
     elif args.method == "hts":
         from hts_voice import build_hts
         build_hts(work, aligned, args.profile)
@@ -750,6 +755,8 @@ def command_line():
             command.add_argument("clips", type=Path)
             command.add_argument("wavs", type=Path)
             command.add_argument("--proof", type=Path)
+            command.add_argument("--corpus", type=Path)
+            command.add_argument("--hybrid-generation")
             command.add_argument("--alignment", type=Path)
             command.add_argument("--check-text")
         elif name == "speak":

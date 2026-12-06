@@ -29,6 +29,7 @@ RUNTIME_FILES = (
     "python-packages/silero_vad/data/silero_vad.jit", "python-packages/huggingface_hub/__init__.py",
     "python-packages/tokenizers/__init__.py", "python-packages/torchaudio/__init__.py",
     "python-packages/vocos/__init__.py", "python-packages/encodec/__init__.py",
+    "python-packages/safetensors/__init__.py",
     "python-packages/transformers/models/parakeet/modeling_parakeet.py", "python-packages/torch/lib/torch_cpu.dll",
     "python-packages/paramiko/__init__.py", "python-packages/pycdlib/__init__.py",
     "vm/qemu/qemu-system-x86_64.exe", "vm/qemu/qemu-img.exe", "vm/qemu/share/edk2-x86_64-code.fd",
@@ -43,7 +44,8 @@ def check_installation():
     resources = [checkpoint, VOCOS_CHECKPOINT, *(RUNTIME / "parakeet-v3" / name for name in MODEL_FILES),
                  *(RUNTIME / name for name in RUNTIME_FILES),
                  *(ROOT / name for name in ("web/index.html", "web/app.js", "web/style.css", "engine/voice.py",
-                                            "engine/conditioning.py", "fvoice/vocoder.py",
+                                            "engine/conditioning.py", "engine/coarticulation_bank.py",
+                                            "fvoice/vocoder.py", "fvoice/acoustic.py", "fvoice/coarticulation.py",
                                             "FestivalSpeechSynthesizer.nvda-addon"))]
     for path in resources:
         try:

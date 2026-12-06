@@ -17,6 +17,7 @@ from .media import (ENGINE, FORMATS, RUNTIME, audio_conversion, engine_command, 
                     linux_path, load_output_folder, store_output_folder)
 from .processes import JobProcess, run_progress
 from .transcribe import LANGUAGES, MODEL_REVISION, RATE, identify_language, read_json, write_json
+from .vocoder import acoustic_path
 
 MAXIMUM_PROFILE = "maximum"
 QUALITY = {"basic": "Fast / Basic", "standard": "Standard", "high": "High Quality", MAXIMUM_PROFILE: "Maximum Quality"}
@@ -452,37 +453,50 @@ class Projects:
                 method, quality = key.split("/")
                 old = project["variants"].get(key)
                 previous = old if old and old["state"] in {"ready", "review"} else None
-                if key not in force and previous and previous["engine_id"] == data["engine_id"]:
+                trained_acoustic = acoustic_path(previous) if method == "neural" and previous else None
+                upgrade = method == "neural" and previous and (not trained_acoustic or not trained_acoustic.is_file())
+                if key not in force and not upgrade and previous and previous["engine_id"] == data["engine_id"]:
                     (completed if previous["state"] == "ready" else review).append(key)
                     continue
                 label = METHODS[method]["name"]
                 report(f"Training {label}", index - 1, len(variants), variant=key)
                 variant = {"state": "running", "engine_id": data["engine_id"], "method": method, "profile": quality,
                            "language": data["language"], "installed": bool(old and old.get("installed"))}
-                if key in force:
-                    variant["generation"] = job_id
+                if key in force or upgrade:
+                    variant["generation"] = job_id or new_id()
                 project["variants"][key] = variant
                 self.save(project)
                 generation = variant_args(variant)
-                suffix = f"-{job_id[:8]}" if generation else ""
+                suffix = f"-{variant['generation'][:8]}" if generation else ""
                 proof = directory / f"{method}-{quality}{suffix}-proof.wav"
+                files = ExitStack()
                 try:
                     args = ("train", data["engine_id"], method, quality, data["language"],
                             linux_path(directory / "clips.jsonl"), linux_path(prepared_wavs(data)),
                             "--alignment", linux_path(directory / "phones.jsonl"), "--check-text", reference, *generation)
                     if method == "neural":
-                        with TemporaryDirectory(prefix="vocos-proof-", dir=directory) as temporary:
-                            features = Path(temporary) / "proof.npz"
-                            result = run_engine(*args, "--proof", linux_path(features), check=check, report=report)
-                            report("Reconstructing the validation speech with Vocos", variant=key)
-                            staged = features.with_suffix(".wav")
-                            result.update(run_progress([sys.executable, "-m", "fvoice.vocoder", "--render",
-                                                        str(features), str(staged)], check, report))
-                            check()
-                            staged.replace(proof)
+                        staging = Path(files.enter_context(TemporaryDirectory(prefix="neural-proof-", dir=directory)))
+                        features, corpus = staging / "proof.npz", staging / "corpus.npz"
+                        acoustic, rendered = staging / "acoustic.safetensors", staging / "proof.wav"
+                        hybrid = project["variants"].get("hybrid/" + quality, {})
+                        if hybrid.get("engine_id") == data["engine_id"] and hybrid.get("generation"):
+                            args += ("--hybrid-generation", hybrid["generation"])
+                        result = run_engine(*args, "--proof", linux_path(features), "--corpus", linux_path(corpus),
+                                            check=check, report=report)
+                        report("Fitting continuous speech from the selected recordings", variant=key)
+                        command = [sys.executable, "-m", "fvoice.coarticulation", str(corpus),
+                                   str(prepared_wavs(data)), str(acoustic)]
+                        if project["device"] != "auto":
+                            command += ["--device", project["device"]]
+                        result.update(run_progress(command, check, report))
+                        report("Reconstructing the validation speech with Vocos", variant=key)
+                        result.update(run_progress([sys.executable, "-m", "fvoice.vocoder", "--render",
+                                                    str(features), str(rendered), "--acoustic", str(acoustic)],
+                                                   check, report))
                     else:
+                        rendered = proof
                         result = run_engine(*args, "--proof", linux_path(proof), check=check, report=report)
-                    if not proof.is_file():
+                    if not rendered.is_file():
                         raise RuntimeError("The newly trained voice did not pass WAV validation.")
                     report(f"Checking intelligibility of {label}", variant=key)
                     try:
@@ -490,7 +504,7 @@ class Projects:
                             command = [sys.executable, "-m", "fvoice.transcribe", "--proof-session",
                                        "--model", DEFAULT_MODEL, "--device", project["device"]]
                             recognizer = processes.enter_context(JobProcess(command, input_pipe=True))
-                        reading = read_proof(recognizer, proof, reference, check)
+                        reading = read_proof(recognizer, rendered, reference, check)
                         result["intelligibility"] = reading
                         accepted = reading["agreement"] >= MIN_PROOF_AGREEMENT
                         result["listening_check"] = "passed" if accepted else "review"
@@ -499,6 +513,14 @@ class Projects:
                         result["listening_check"] = "unavailable"
                         variant["detail"] = f"The automatic listening check did not run: {exc}"
                     check()
+                    if method == "neural":
+                        weights = proof.with_suffix(".safetensors")
+                        acoustic.replace(weights)
+                        try:
+                            rendered.replace(proof)
+                        except OSError:
+                            weights.unlink(missing_ok=True)
+                            raise
                     variant.update(state="ready" if accepted else "review", metrics=result, created=now(), proof=str(proof))
                     (completed if accepted else review).append(key)
                 except JobInterrupted as exc:
@@ -509,8 +531,14 @@ class Projects:
                     self.save(project)
                     raise
                 except Exception as exc:
-                    variant.update(state="failed", detail=str(exc)[-4000:])
-                    failures[key] = variant["detail"]
+                    detail = str(exc)[-4000:]
+                    if method == "neural" and previous:
+                        project["variants"][key] = previous
+                    else:
+                        variant.update(state="failed", detail=detail)
+                    failures[key] = detail
+                finally:
+                    files.close()
                 self.save(project)
         if failures and not (completed or review):
             raise RuntimeError("\n".join(f"{key}: {detail}" for key, detail in failures.items()))
@@ -541,7 +569,7 @@ class Projects:
                     features = Path(temporary) / "speech.npz"
                     stats = run_engine(*args, linux_path(features), *variant_args(variant))
                     staged = features.with_suffix(".wav")
-                    stats.update(render(features, staged))
+                    stats.update(render(features, staged, acoustic=acoustic_path(variant)))
                     staged.replace(path)
             else:
                 stats = run_engine(*args, linux_path(path), *variant_args(variant))

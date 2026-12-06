@@ -2,6 +2,7 @@
 
 from contextlib import nullcontext
 from functools import lru_cache
+import hashlib
 import json
 from pathlib import Path
 import shutil
@@ -247,10 +248,10 @@ def build_hybrid(work, aligned, profile):
     checkpoint(work, "Fitting the hybrid acoustic network", fit_network)
 
 
-def build_neural_bank(work, aligned, profile):
-    from voice import checkpoint, make_model_tree
+def build_neural_bank(work, aligned, profile, generation=None):
+    from voice import checkpoint, make_model_tree, variant_address
 
-    hybrid = aligned.parent / "hybrid" / profile
+    hybrid = variant_address(aligned.parent, "hybrid", profile, generation)
     files = ("hybrid.json", "recorded-units.npz", "network.npz")
     if not (hybrid / "model.json").is_file() or not all((hybrid / name).is_file() for name in files):
         build_hybrid(work, aligned, profile)
@@ -393,6 +394,7 @@ def speak_hybrid(work, profile, text, destination, language, phone_inventory, *,
                          (is_vowel(phone) or (base_sound(phone) in sonorants and base_sound(phone) not in VOICELESS))]
     destination.parent.mkdir(exist_ok=True, parents=True)
     staged = destination.with_suffix(".part")
+    selection = hashlib.sha256()
     with tempfile.TemporaryDirectory(prefix="hybrid-", dir=work) as temporary:
         directory = Path(temporary)
         script = [] if frontend else hybrid_frontend()
@@ -424,9 +426,10 @@ def speak_hybrid(work, profile, text, destination, language, phone_inventory, *,
                 flags = np.asarray([(half, *row[3:]) for row in phonetics for half in range(2)], dtype=np.int8)
                 predicted = predict(encode_predictors(context, flags, len(index)), weights, biases)
                 sequence = select_units(database, context, flags, predicted, limit)
+                selection.update(np.asarray(sequence, dtype="<i4").tobytes())
                 if conditioning:
                     voiced = np.isin(context[:, 2], voiced_phones)
-                    acoustic.add_selection(sequence, voiced)
+                    acoustic.add_selection(sequence, voiced, flags)
                     if number + 1 < len(paths):
                         acoustic.add_pause()
                 else:
@@ -439,7 +442,8 @@ def speak_hybrid(work, profile, text, destination, language, phone_inventory, *,
     else:
         metrics = check_wave(staged, minimum_frames=RATE // (100 if frontend else 4))
         staged.replace(destination)
-    return {**metrics, "elapsed": round(time.monotonic() - start, 3), "sentences": len(paths)}
+    return {**metrics, "selection_sha256": selection.hexdigest(),
+            "elapsed": round(time.monotonic() - start, 3), "sentences": len(paths)}
 
 
 def export_candidates(work, translations):

@@ -13,6 +13,7 @@ from .media import RUNTIME
 
 CHECKPOINT = RUNTIME / "vocos-mel-24khz" / "pytorch_model.bin"
 MODEL = "charactr/vocos-mel-24khz"
+COARTICULATION_VERSION = "coarticulation-1"
 REVISION = "0feb3fdd929bcd6649e0e7c5a688cf7dd012ef21"
 SHA256 = "97ec976ad1fd67a33ab2682d29c0ac7df85234fae875aefcc5fb215681a91b2a"
 SIZE = 54365991
@@ -40,18 +41,19 @@ def install():
         stage.with_suffix(stage.suffix + ".part").unlink(missing_ok=True)
 
 
-def load_conditioning(source):
+def load_conditioning(source, *, phonetic_timing=False):
     import numpy as np
 
     with np.load(source, allow_pickle=False) as data:
         pcm, spans = data["pcm"], data["spans"]
+        timing = (data["origins"], data["units"], data["phrases"]) if phonetic_timing else ()
     if pcm.ndim != 1 or pcm.dtype.kind != "i" or spans.ndim != 2 or spans.shape[1] != 3 or not len(spans):
         raise ValueError("Festival did not return valid recording spans.")
     if spans.dtype.kind != "i" or np.any(spans[:, 0] < 0) or np.any(spans[:, 1] <= 0):
         raise ValueError("Festival returned invalid unit boundaries.")
     if np.any(spans[:, 0] + spans[:, 1] > len(pcm)):
         raise ValueError("A Festival unit extends past the source samples.")
-    return pcm, spans
+    return pcm, spans, *timing
 
 
 @lru_cache(maxsize=1)
@@ -70,10 +72,7 @@ def condition(pcm, spans):
     from scipy.signal import resample_poly
 
     starts = np.r_[0, np.cumsum(spans[:, 1])]
-    offsets = spans[:, 0] - starts[:-1]
-    if np.any(offsets % DOWN):
-        raise ValueError("The Festival and vocoder sample grids do not match.")
-    offsets = offsets // DOWN * UP
+    offsets = np.rint((spans[:, 0] - starts[:-1]) * (UP / DOWN)).astype(np.int64)
     edges = (starts * UP + DOWN - 1) // DOWN
     length = int(edges[-1])
     recorded = resample_poly(pcm.astype(np.float32) / 32768, UP, DOWN)
@@ -159,23 +158,59 @@ def _vocoder():
     return Vocoder()
 
 
-def warm():
+@lru_cache(maxsize=3)
+def _acoustic_model(path, revision, device):
+    from .coarticulation import load_model
+
+    return load_model(path, device)
+
+
+def voice_model(path, device):
+    return _acoustic_model(path, path.stat().st_mtime_ns, device)
+
+
+def acoustic_path(variant):
+    if variant.get("proof") and (variant.get("metrics") or {}).get("acoustic_model") == COARTICULATION_VERSION:
+        return Path(variant["proof"]).with_suffix(".safetensors")
+    return None
+
+
+def warm(acoustic=None):
     import numpy as np
 
     with _model_lock:
         model = _vocoder()
         model.decode(np.full((8, MELS), -14, dtype=np.float32))
+        if acoustic:
+            voice_model(acoustic, model.device)
 
 
-def render(source, destination, *, minimum_frames=OUTPUT_RATE // 100):
+def render(source, destination, *, minimum_frames=OUTPUT_RATE // 100, acoustic=None):
     import numpy as np
     from scipy.signal import resample_poly
 
     started = time.monotonic()
-    pcm, spans = load_conditioning(source)
-    mel, length = condition(pcm, spans)
+    pcm, spans, *timing = load_conditioning(source, phonetic_timing=bool(acoustic))
     with _model_lock:
         model = _vocoder()
+    extra = {}
+    if acoustic:
+        from .acoustic import selected_recordings
+        from .coarticulation import reconstruct
+
+        origins, units, phrases = timing
+        if (origins.shape != (len(spans),) or units.ndim != 2 or units.shape[1] != 8 or
+                not len(units) or np.any(units[:, 0] <= 0) or units[:, 0].sum() != spans[:, 1].sum() or
+                phrases.ndim != 1 or not len(phrases) or phrases[0] != 0 or phrases[-1] >= len(units) or
+                np.any(np.diff(phrases) <= 0)):
+            raise ValueError("Festival returned an invalid phonetic timeline.")
+        raw = selected_recordings(pcm, spans, origins)
+        acoustic_model = voice_model(acoustic, model.device)
+        mel = reconstruct(acoustic_model, raw, units, phrases)
+        length = (int(spans[:, 1].sum()) * UP + DOWN - 1) // DOWN
+        extra["acoustic_model"] = COARTICULATION_VERSION
+    else:
+        mel, length = condition(pcm, spans)
     wave24 = model.decode(mel)[:length]
     samples = resample_poly(wave24, DOWN, UP)[:int(spans[:, 1].sum())]
     limit = float(np.max(np.abs(samples)))
@@ -191,12 +226,12 @@ def render(source, destination, *, minimum_frames=OUTPUT_RATE // 100):
         file.writeframes(output.tobytes())
     return {"seconds": round(len(output) / OUTPUT_RATE, 4), "peak": int(np.max(np.abs(output))),
             "rms_dbfs": round(float(10 * np.log10(np.mean(samples**2))), 2),
-            "vocoder": MODEL, "vocoder_seconds": round(time.monotonic() - started, 3)}
+            "vocoder": MODEL, "vocoder_seconds": round(time.monotonic() - started, 3), **extra}
 
 
-def wav_bytes(conditioning):
+def wav_bytes(conditioning, acoustic=None):
     output = io.BytesIO()
-    render(io.BytesIO(conditioning), output)
+    render(io.BytesIO(conditioning), output, acoustic=acoustic)
     return output.getvalue()
 
 
@@ -205,6 +240,7 @@ if __name__ == "__main__":
     action = parser.add_mutually_exclusive_group(required=True)
     action.add_argument("--install", action="store_true")
     action.add_argument("--render", nargs=2, type=Path, metavar=("CONDITIONING", "WAV"))
+    parser.add_argument("--acoustic", type=Path)
     args = parser.parse_args()
     if args.install:
         install()
@@ -212,7 +248,7 @@ if __name__ == "__main__":
         source, destination = args.render
         staged = destination.with_suffix(".part")
         try:
-            result = render(source, staged, minimum_frames=OUTPUT_RATE // 4)
+            result = render(source, staged, minimum_frames=OUTPUT_RATE // 4, acoustic=args.acoustic)
             staged.replace(destination)
         finally:
             staged.unlink(missing_ok=True)

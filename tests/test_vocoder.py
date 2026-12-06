@@ -9,6 +9,8 @@ from vocos.feature_extractors import MelSpectrogramFeatures
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "engine"))
 from conditioning import Conditioning
+from fvoice.acoustic import SOURCE_HOP, frame_positions, recording_mel, selected_recordings
+from fvoice.coarticulation import Coarticulation, interpolate, reconstruct
 from fvoice.vocoder import DOWN, HOP, UP, condition
 
 
@@ -37,6 +39,32 @@ class VocoderConditioningTests(unittest.TestCase):
         join = len(audio) * UP // DOWN // HOP
         high_band = np.s_[join - 1:join + 3, 75:]
         self.assertLess(float(mel[high_band].max()), float(discontinuous[high_band].max()) - 3.0)
+
+    def test_analysis_uses_the_original_audio_on_both_sides_of_a_source_switch(self):
+        rng = np.random.default_rng(42)
+        clips = [np.rint(rng.normal(0, .1, 15000) * 32768).astype("<i2").astype(np.float32) / 32768
+                 for _ in range(2)]
+        path = Conditioning(None, {}, [])
+        path.add_span(clips[0], 3000, 9000)
+        path.add_span(clips[1], 3500, 9500)
+        mel = selected_recordings(np.concatenate(path.blocks), np.asarray(path.spans), np.asarray(path.origins))
+        positions = np.minimum(frame_positions(12000), 12000 - 1e-4)
+        split = positions < 6000
+        expected = np.concatenate((interpolate(recording_mel(clips[0]), (positions[split] + 3000) / SOURCE_HOP),
+                                   interpolate(recording_mel(clips[1]), (positions[~split] - 2500) / SOURCE_HOP)))
+        np.testing.assert_allclose(mel, expected, atol=2e-5, rtol=0)
+
+    def test_temporal_context_is_preserved_when_rendering_in_blocks(self):
+        torch.set_num_threads(1)
+        torch.manual_seed(42)
+        model = Coarticulation(4).eval()
+        torch.nn.init.normal_(model.output.weight, std=.01)
+        length = 400
+        mel = np.random.default_rng(42).normal(-4, 1, (length, 100)).astype(np.float32)
+        units = np.asarray([[int(SOURCE_HOP * (length - 1)), 1, 0, 1, 1, 1, 0, 152]], dtype=np.int64)
+        whole = reconstruct(model, mel, units, [0], block=length)
+        blocks = reconstruct(model, mel, units, [0], block=121)
+        np.testing.assert_allclose(whole, blocks, atol=6e-6, rtol=0)
 
 
 if __name__ == "__main__":

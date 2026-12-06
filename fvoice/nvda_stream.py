@@ -17,9 +17,10 @@ class Session:
     def __init__(self, variant):
         self.key = (variant["engine_id"], variant["method"], variant["profile"], variant.get("generation"))
         if variant["method"] == "neural":
-            from .vocoder import warm
+            from .vocoder import acoustic_path, warm
 
-            warm()
+            self.acoustic = acoustic_path(variant)
+            warm(self.acoustic)
         args = [item for item in self.key if item is not None]
         command = engine_command("/usr/bin/python3", linux_path(ROOT / "engine/realtime.py"), *args)
         self.process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
@@ -66,7 +67,7 @@ class Session:
         if self.key[1] == "neural":
             from .vocoder import wav_bytes
 
-            output = wav_bytes(b64decode(response["conditioning"], validate=True))
+            output = wav_bytes(b64decode(response["conditioning"], validate=True), self.acoustic)
             if rate == 50 and pitch == 50:
                 return output
             response = self.request({"action": "adjust", "wave": b64encode(output).decode("ascii"),
