@@ -24,7 +24,6 @@ from .projects import (DEFAULT_MODEL, MAXIMUM_PROFILE, METHODS, QUALITY, Project
                        check_id, entries, file_label, new_id, prepared_wavs, refresh_nvda, run_engine,
                        variant_args)
 from .transcribe import LANGUAGES, MODEL_ID, read_json, write_json
-from .vocoder import RECORDING_MODEL_VERSION
 
 PAGES = ROOT / "web"
 CHUNK = 8 * 1024**2
@@ -164,7 +163,6 @@ def interface():
 @app.get("/api/session")
 def session():
     return {"app": "Festival Voice Builder", "token": TOKEN, "methods": METHODS,
-            "neuralAcousticModel": RECORDING_MODEL_VERSION,
             "legacyQualityLabels": {key: label for key, label in QUALITY.items() if key != MAXIMUM_PROFILE},
             "languages": LANGUAGES, "model": MODEL_ID, "asrAvailable": (DEFAULT_MODEL / "model.safetensors").is_file(),
             "free": shutil.disk_usage(DATA).free, "uploadChunk": CHUNK}
@@ -567,11 +565,11 @@ def screen_reader_speech(body: dict):
 
 def cold_screen_reader(project, key, text, output, rate, pitch):
     if rate == 50 and pitch == 50:
-        projects.speak(project, key, text, output, realtime=True)
+        projects.speak(project, key, text, output)
     else:
         original = output.with_name(output.stem + "-original.wav")
         try:
-            projects.speak(project, key, text, original, realtime=True)
+            projects.speak(project, key, text, original)
             command = engine_command("/usr/bin/python3", linux_path(ROOT / "engine/realtime.py"), "--adjust",
                                      linux_path(original), linux_path(output), str(rate), str(pitch))
             subprocess.run(command, check=True, capture_output=True,

@@ -8,7 +8,6 @@ from pathlib import Path
 import re
 import shutil
 import sys
-from tempfile import TemporaryDirectory
 from threading import RLock
 from uuid import uuid4
 
@@ -17,7 +16,6 @@ from .media import (ENGINE, FORMATS, RUNTIME, audio_conversion, engine_command, 
                     linux_path, load_output_folder, store_output_folder)
 from .processes import JobProcess, run_progress
 from .transcribe import LANGUAGES, MODEL_REVISION, RATE, identify_language, read_json, write_json
-from .vocoder import RECORDING_MODEL_VERSION, acoustic_path
 
 MAXIMUM_PROFILE = "maximum"
 QUALITY = {"basic": "Fast / Basic", "standard": "Standard", "high": "High Quality", MAXIMUM_PROFILE: "Maximum Quality"}
@@ -25,7 +23,6 @@ METHODS = {
     "clunits": {"name": "CLUNITS / Cluster Unit Selection", "family": "Unit Selection", "units": True},
     "multisyn": {"name": "Multisyn Unit Selection", "family": "Unit Selection", "units": True},
     "hybrid": {"name": "Hybrid Unit Selection", "family": "Unit Selection", "units": True},
-    "neural": {"name": "Neural Unit Selection", "family": "Unit Selection", "units": True},
     "cluster": {"name": "Standard ClusterGen", "family": "ClusterGen", "units": False},
     "cluster-rf": {"name": "Random Forest ClusterGen", "family": "ClusterGen", "units": False},
     "hts": {"name": "HMM / HTS", "family": "HMM / HTS", "units": False},
@@ -95,6 +92,10 @@ def build_variant_keys(selections):
             raise ValueError("Choose a known training method.")
         keys[f"{method}/{MAXIMUM_PROFILE}"] = None
     return list(keys)
+
+
+def available_variant_keys(selections):
+    return [key for key in selections if key.partition("/")[0] in METHODS]
 
 
 def file_label(text):
@@ -212,7 +213,11 @@ class Projects:
                     prepared[key] = map_path(prepared[key])
             updated["prepared"] = prepared
         updated["variants"] = {key: {**variant, "proof": map_path(variant["proof"])} if variant.get("proof") else variant
-                               for key, variant in data["variants"].items()}
+                               for key, variant in data["variants"].items() if variant["method"] in METHODS}
+        if updated["default"] not in updated["variants"]:
+            updated["default"] = None
+        updated["presets"] = {name: available for name, keys in data["presets"].items()
+                              if (available := available_variant_keys(keys))}
         if settings := data.get("autoExport"):
             output_folder = store_output_folder if saving else load_output_folder
             updated["autoExport"] = {**settings, "folder": output_folder(settings["folder"])}
@@ -453,54 +458,26 @@ class Projects:
                 method, quality = key.split("/")
                 old = project["variants"].get(key)
                 previous = old if old and old["state"] in {"ready", "review"} else None
-                trained_acoustic = acoustic_path(previous) if method == "neural" and previous else None
-                upgrade = method == "neural" and previous and (
-                    not trained_acoustic or not trained_acoustic.is_file() or
-                    (previous.get("metrics") or {}).get("acoustic_model") != RECORDING_MODEL_VERSION)
-                if key not in force and not upgrade and previous and previous["engine_id"] == data["engine_id"]:
+                if key not in force and previous and previous["engine_id"] == data["engine_id"]:
                     (completed if previous["state"] == "ready" else review).append(key)
                     continue
                 label = METHODS[method]["name"]
                 report(f"Training {label}", index - 1, len(variants), variant=key)
                 variant = {"state": "running", "engine_id": data["engine_id"], "method": method, "profile": quality,
                            "language": data["language"], "installed": bool(old and old.get("installed"))}
-                if key in force or upgrade:
+                if key in force:
                     variant["generation"] = job_id or new_id()
                 project["variants"][key] = variant
                 self.save(project)
                 generation = variant_args(variant)
                 suffix = f"-{variant['generation'][:8]}" if generation else ""
                 proof = directory / f"{method}-{quality}{suffix}-proof.wav"
-                files = ExitStack()
                 try:
-                    args = ("train", data["engine_id"], method, quality, data["language"],
-                            linux_path(directory / "clips.jsonl"), linux_path(prepared_wavs(data)),
-                            "--alignment", linux_path(directory / "phones.jsonl"), "--check-text", reference, *generation)
-                    if method == "neural":
-                        staging = Path(files.enter_context(TemporaryDirectory(prefix="neural-proof-", dir=directory)))
-                        features, corpus = staging / "proof.npz", staging / "corpus.npz"
-                        acoustic, rendered = staging / "acoustic.safetensors", staging / "proof.wav"
-                        hybrid = project["variants"].get("hybrid/" + quality, {})
-                        if hybrid.get("engine_id") == data["engine_id"] and hybrid.get("generation"):
-                            args += ("--hybrid-generation", hybrid["generation"])
-                        result = run_engine(*args, "--proof", linux_path(features), "--corpus", linux_path(corpus),
-                                            "--keep-source-runs",
-                                            check=check, report=report)
-                        report("Learning speech timing from the original recordings", variant=key)
-                        command = [sys.executable, "-m", "fvoice.recording_voice", str(corpus), str(acoustic)]
-                        if project["device"] != "auto":
-                            command += ["--device", project["device"]]
-                        if trained_acoustic and trained_acoustic.is_file() and previous["engine_id"] == data["engine_id"]:
-                            command += ["--timing-from", str(trained_acoustic)]
-                        result.update(run_progress(command, check, report))
-                        report("Rendering the validation speech from the selected recordings", variant=key)
-                        result.update(run_progress([sys.executable, "-m", "fvoice.vocoder", "--render",
-                                                    str(features), str(rendered), "--acoustic", str(acoustic)],
-                                                   check, report))
-                    else:
-                        rendered = proof
-                        result = run_engine(*args, "--proof", linux_path(proof), check=check, report=report)
-                    if not rendered.is_file():
+                    result = run_engine("train", data["engine_id"], method, quality, data["language"],
+                                        linux_path(directory / "clips.jsonl"), linux_path(prepared_wavs(data)),
+                                        "--proof", linux_path(proof), "--alignment", linux_path(directory / "phones.jsonl"),
+                                        "--check-text", reference, *generation, check=check, report=report)
+                    if not proof.is_file():
                         raise RuntimeError("The newly trained voice did not pass WAV validation.")
                     report(f"Checking intelligibility of {label}", variant=key)
                     try:
@@ -508,7 +485,7 @@ class Projects:
                             command = [sys.executable, "-m", "fvoice.transcribe", "--proof-session",
                                        "--model", DEFAULT_MODEL, "--device", project["device"]]
                             recognizer = processes.enter_context(JobProcess(command, input_pipe=True))
-                        reading = read_proof(recognizer, rendered, reference, check)
+                        reading = read_proof(recognizer, proof, reference, check)
                         result["intelligibility"] = reading
                         accepted = reading["agreement"] >= MIN_PROOF_AGREEMENT
                         result["listening_check"] = "passed" if accepted else "review"
@@ -517,14 +494,6 @@ class Projects:
                         result["listening_check"] = "unavailable"
                         variant["detail"] = f"The automatic listening check did not run: {exc}"
                     check()
-                    if method == "neural":
-                        weights = proof.with_suffix(".safetensors")
-                        acoustic.replace(weights)
-                        try:
-                            rendered.replace(proof)
-                        except OSError:
-                            weights.unlink(missing_ok=True)
-                            raise
                     variant.update(state="ready" if accepted else "review", metrics=result, created=now(), proof=str(proof))
                     (completed if accepted else review).append(key)
                 except JobInterrupted as exc:
@@ -535,14 +504,8 @@ class Projects:
                     self.save(project)
                     raise
                 except Exception as exc:
-                    detail = str(exc)[-4000:]
-                    if method == "neural" and previous:
-                        project["variants"][key] = previous
-                    else:
-                        variant.update(state="failed", detail=detail)
-                    failures[key] = detail
-                finally:
-                    files.close()
+                    variant.update(state="failed", detail=str(exc)[-4000:])
+                    failures[key] = variant["detail"]
                 self.save(project)
         if failures and not (completed or review):
             raise RuntimeError("\n".join(f"{key}: {detail}" for key, detail in failures.items()))
@@ -554,7 +517,7 @@ class Projects:
             raise ValueError("Select a trained, current variant.")
         return variant
 
-    def speak(self, project, key, text, destination=None, *, realtime=False):
+    def speak(self, project, key, text, destination=None):
         if not isinstance(text, str) or not text.strip() or len(text) > 25000 or "\0" in text:
             raise ValueError("Enter between 1 and 25,000 characters of text.")
         variant = self.ready_variant(project, key, allow_review=destination is None)
@@ -565,18 +528,8 @@ class Projects:
         path = destination or directory / f"{sample}.wav"
         try:
             document.write_text(text, encoding="utf-8")
-            args = ("speak", variant["engine_id"], variant["method"], variant["profile"], linux_path(document))
-            if variant["method"] == "neural":
-                from .vocoder import render
-
-                with TemporaryDirectory(prefix="vocos-speech-", dir=directory) as temporary:
-                    features = Path(temporary) / "speech.npz"
-                    stats = run_engine(*args, linux_path(features), *variant_args(variant))
-                    staged = features.with_suffix(".wav")
-                    stats.update(render(features, staged, acoustic=acoustic_path(variant), realtime=realtime))
-                    staged.replace(path)
-            else:
-                stats = run_engine(*args, linux_path(path), *variant_args(variant))
+            stats = run_engine("speak", variant["engine_id"], variant["method"], variant["profile"],
+                               linux_path(document), linux_path(path), *variant_args(variant))
         finally:
             document.unlink(missing_ok=True)
         if destination is None:
@@ -614,7 +567,11 @@ class Projects:
         if job["action"] == "prepare":
             return self.prepare(project, check, report)["prepared"]
         if job["action"] == "build":
-            return self.build(project, settings["variants"], check, report, settings.get("retrain", []), job["id"])
+            variants = available_variant_keys(settings["variants"])
+            if not variants:
+                raise ValueError("This build no longer has an available training method.")
+            retrain = available_variant_keys(settings.get("retrain", []))
+            return self.build(project, variants, check, report, retrain, job["id"])
         if job["action"] == "export":
             return self.export(project["id"], load_output_folder(settings["folder"]), settings["kind"],
                                settings["levels"], check)

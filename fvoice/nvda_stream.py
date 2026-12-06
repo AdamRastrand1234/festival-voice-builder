@@ -1,7 +1,7 @@
 """One warm Festival session for the voice selected in NVDA."""
 
 import atexit
-from base64 import b64decode, b64encode
+from base64 import b64decode
 from collections import OrderedDict
 import json
 import os
@@ -16,11 +16,6 @@ from .media import ROOT, engine_command, linux_path
 class Session:
     def __init__(self, variant):
         self.key = (variant["engine_id"], variant["method"], variant["profile"], variant.get("generation"))
-        if variant["method"] == "neural":
-            from .vocoder import acoustic_path, warm
-
-            self.acoustic = acoustic_path(variant)
-            warm(self.acoustic, realtime=True)
         args = [item for item in self.key if item is not None]
         command = engine_command("/usr/bin/python3", linux_path(ROOT / "engine/realtime.py"), *args)
         self.process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
@@ -57,22 +52,11 @@ class Session:
             messages.append("The local Festival response timed out.")
         raise RuntimeError("\n".join(messages) or "The local Festival process terminated.")
 
-    def request(self, request):
+    def talk(self, text, rate, pitch):
+        request = {"text": text, "rate": rate, "pitch": pitch}
         self.process.stdin.write(json.dumps(request, ensure_ascii=True) + "\n")
         self.process.stdin.flush()
-        return self._read("success", 15)
-
-    def talk(self, text, rate, pitch):
-        response = self.request({"text": text, "rate": rate, "pitch": pitch})
-        if self.key[1] == "neural":
-            from .vocoder import wav_bytes
-
-            output = wav_bytes(b64decode(response["conditioning"], validate=True), self.acoustic, realtime=True)
-            if rate == 50 and pitch == 50:
-                return output
-            response = self.request({"action": "adjust", "wave": b64encode(output).decode("ascii"),
-                                     "rate": rate, "pitch": pitch})
-        return b64decode(response["wave"], validate=True)
+        return b64decode(self._read("success", 15)["wave"], validate=True)
 
     def close(self):
         if self.process.poll() is None:

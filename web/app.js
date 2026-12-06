@@ -72,7 +72,7 @@ async function api(path, method = "GET", body = undefined, headers = {}) {
 function base() { return `/api/voices/${sessionState.project.id}`; }
 function labelOf(key) {
   const [method, quality] = key.split("/");
-  const name = sessionState.methods[method].name;
+  const name = sessionState.methods[method]?.name ?? "Removed synthesis method";
   const legacyQuality = sessionState.legacyQualityLabels[quality];
   return legacyQuality ? `${name} (${legacyQuality})` : name;
 }
@@ -261,10 +261,6 @@ function renderVariants(data) {
     const state = node("td", (voice.state === "review" ? "Needs listening review" : voice.state) +
       (data.default === key && voice.state === "ready" ? " · Default" : "") +
       (voice.installed && voice.state === "ready" ? " · NVDA" : ""));
-    if (voice.method === "neural" && ["ready", "review"].includes(voice.state) &&
-        voice.metrics?.acoustic_model !== sessionState.neuralAcousticModel) {
-      state.append(node("p", "Rebuild to use the current recording-based renderer."));
-    }
     const actions = node("td");
     if (voice.state === "ready") {
       actions.append(button(`Make ${labelOf(key)} the default`, () => manage("default", key)),

@@ -24,11 +24,6 @@ NVIDIA, Creative Commons Attribution 4.0 International. The installation uses mo
 https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3
 https://creativecommons.org/licenses/by/4.0/
 
-Vocos mel vocoder
-Charactr Inc., MIT. The portable installer downloads the 24 kHz mel checkpoint at revision 0feb3fdd929bcd6649e0e7c5a688cf7dd012ef21 and verifies its SHA-256.
-https://github.com/gemelo-ai/vocos
-https://huggingface.co/charactr/vocos-mel-24khz
-
 Silero VAD
 Silero team, MIT.
 https://github.com/snakers4/silero-vad

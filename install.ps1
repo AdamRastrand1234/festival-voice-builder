@@ -168,7 +168,7 @@ if (Get-Command nvidia-smi.exe -ErrorAction SilentlyContinue) {
     $Driver = & nvidia-smi.exe --query-gpu=driver_version --format=csv,noheader,nounits 2>$null | Select-Object -First 1
     if ($Driver -match '^\s*(\d+\.\d+)\s*$' -and [version]$Matches[1] -ge [version]'570.65') { $Backend = 'cu128' }
 }
-Write-Host "Installing the local speech runtime ($Backend)"
+Write-Host "Installing the local transcription runtime ($Backend)"
 $env:UV_HTTP_TIMEOUT = '180'
 Invoke-Checked $Uv @('pip', 'install', '--python', $Python, '--target', $Packages, '--torch-backend', $Backend, '--link-mode', 'hardlink',
     '--default-index', 'https://pypi.org/simple', '--requirements', (Join-Path $PSScriptRoot 'requirements.txt'))
@@ -176,10 +176,6 @@ Invoke-Checked $Uv @('pip', 'install', '--python', $Python, '--target', $Package
 $env:HF_HUB_DISABLE_TELEMETRY = '1'
 Write-Host 'Verifying the complete official NVIDIA Parakeet TDT 0.6B v3 model'
 Invoke-Checked $Python @('-m', 'fvoice.install_model', (Join-Path $fvbRuntime 'parakeet-v3'))
-Write-Host 'Verifying the official Vocos model for Neural Unit Selection'
-Invoke-Checked $Python @('-m', 'fvoice.vocoder', '--install')
-Write-Host 'Verifying the official Descript audio codec for Neural Unit Selection'
-Invoke-Checked $Python @('-m', 'fvoice.recording_codec', '--install')
 
 if (-not (Test-Path -LiteralPath (Join-Path $fvbVm 'ready'))) {
     Write-Host 'Preparing Festival, FestVox, eSpeak NG and FFmpeg in the folder-local guest'

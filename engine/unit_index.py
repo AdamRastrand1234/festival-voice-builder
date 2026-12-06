@@ -42,7 +42,7 @@ def unit_index(work, aligned, method, destination):
                        "context": label, "first": (left[1] + left[2]) / 2,
                        "last": (right[1] + right[2]) / 2}
 
-    if method in {"hybrid", "neural"}:
+    if method == "hybrid":
         from hybrid import export_candidates
         candidates = export_candidates(work, translations)
     else:

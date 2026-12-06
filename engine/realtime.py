@@ -1,6 +1,6 @@
 """Keep the selected Festival voice loaded while NVDA is reading."""
 
-from base64 import b64decode, b64encode
+from base64 import b64encode
 import json
 import os
 from pathlib import Path
@@ -101,14 +101,6 @@ def adjust_speech(source, destination, rate, pitch):
     return destination
 
 
-def reply(path, field):
-    with path.open("rb") as file:
-        payload = file.read(10 * 1024**2 + 1)
-    if len(payload) > 10 * 1024**2:
-        raise ValueError("Split this screen reader request into shorter phrases.")
-    print(json.dumps({"success": True, field: b64encode(payload).decode("ascii")}), flush=True)
-
-
 def main(args):
     if args[0] == "--adjust":
         _, source, destination, rate, pitch = args
@@ -125,7 +117,7 @@ def main(args):
     lookup = Pronouncer(source["language"])
     festival = None
     try:
-        if method in {"hybrid", "neural"}:
+        if method == "hybrid":
             from hybrid import hybrid_frontend, load_hybrid_voice, speak_hybrid
             loaded = load_hybrid_voice(work)
             festival = Festival(work, hybrid_frontend(), heap=8000000)
@@ -135,30 +127,26 @@ def main(args):
         for line in sys.stdin:
             try:
                 request = json.loads(line)
-                action = request.get("action")
-                if action == "close":
+                if request.get("action") == "close":
                     return
                 rate = int(request["rate"])
                 pitch = int(request.get("pitch", 50))
                 with tempfile.TemporaryDirectory(prefix="fvb-realtime-", dir=work) as temporary:
                     wav = Path(temporary) / "speech.wav"
-                    if action == "adjust" and method == "neural":
-                        wav.write_bytes(b64decode(request["wave"], validate=True))
-                    elif method in {"hybrid", "neural"}:
-                        neural = method == "neural"
-                        path = wav.with_suffix(".npz") if neural else wav
-                        speak_hybrid(work, profile, request["text"], path, source["language"], source["inventory"],
-                                     loaded=loaded, frontend=festival.run, lookup=lookup, conditioning=neural)
-                        if neural:
-                            reply(path, "conditioning")
-                            continue
+                    if method == "hybrid":
+                        speak_hybrid(work, profile, request["text"], wav, source["language"], source["inventory"],
+                                     loaded=loaded, frontend=festival.run, lookup=lookup)
                     elif festival:
                         speech(festival, work, request["text"], lookup, source["inventory"], wav)
                     else:
                         synthesize(work, method, profile, request["text"], wav, source["language"], source["inventory"])
                     output = adjust_speech(wav, wav.with_name("adjusted.wav"), rate, pitch)
                     check_wave(output, minimum_frames=RATE // 100)
-                    reply(output, "wave")
+                    with output.open("rb") as audio:
+                        payload = audio.read(10 * 1024**2 + 1)
+                    if len(payload) > 10 * 1024**2:
+                        raise ValueError("Split this screen reader request into shorter phrases.")
+                    print(json.dumps({"success": True, "wave": b64encode(payload).decode("ascii")}), flush=True)
             except (ValueError, KeyError, RuntimeError, OSError, subprocess.SubprocessError) as exc:
                 print(json.dumps({"success": False, "detail": str(exc)}), flush=True)
     finally:

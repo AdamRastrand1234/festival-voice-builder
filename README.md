@@ -7,7 +7,7 @@ That is the idea behind Festival Voice Builder. Upload an audio file, choose **B
 ## Getting started on Windows
 
 1. Select **Code → Download ZIP** on GitHub and extract the entire ZIP into its own folder on a local drive.
-2. Run **`install.bat`**. The installer needs an internet connection to download Festival, NVIDIA Parakeet, the Descript audio codec, Vocos for earlier voices, and a separate portable copy of NVDA into that folder. If a download is interrupted, run `install.bat` again.
+2. Run **`install.bat`**. The first installation needs an internet connection and downloads the required components into that folder, including Festival, NVIDIA Parakeet, and a separate portable copy of NVDA. If a download is interrupted, run `install.bat` again to resume it.
 3. When installation is complete, run **`run.bat`** to open the app in your default browser. If installation is incomplete, the launcher immediately displays an error and asks you to run `install.bat`.
 4. Choose **New Voice**, upload a recording, and select **Build Voice**. After training, you can compare variants in **Type & Talk** and download the audio as WAV files.
 
@@ -15,9 +15,7 @@ The app is intended for Windows 11 and Windows 10 version 2004 or later, on x64.
 
 ## Voice variants and NVDA
 
-You can train variants of the same voice project with CLUNITS, Multisyn, Hybrid Unit Selection, Neural Unit Selection, Standard ClusterGen, Random Forest ClusterGen, and HMM/HTS. Each method trains one variant at Maximum Quality. Compare variants using the same text to hear how the methods sound with your recording.
-
-**Neural Unit Selection** learns phonetic timing from your recording and starts from the Hybrid unit bank. At difficult joins it looks for compatible excerpts with smoother pitch and prefers an uninterrupted part of the same recording. It aligns the selected waveforms to the learned timing and reconstructs the speech with the Descript audio codec. NVDA on a CPU uses the aligned recordings directly for fast playback. To update an earlier Neural Unit Selection variant, select **Rebuild**. [Descript Audio Codec](https://github.com/descriptinc/descript-audio-codec)
+You can train variants of the same voice project with CLUNITS, Multisyn, Hybrid Unit Selection, Standard ClusterGen, Random Forest ClusterGen, and HMM/HTS. Each method trains one variant at Maximum Quality. Compare variants using the same text to hear how the methods sound with your recording.
 
 Use **Voice Settings → Manage Variants** to enable completed variants for **Festival Speech Synthesizer** in NVDA. In NVDA, **Voice** selects the project and **Variant** selects the trained model by method. Models trained with earlier quality settings show their original quality label. **Delete Voice** in the web interface removes the project and all its variants. The [quick-start guide](START-HERE.txt) explains how to install the add-on in the portable copy of NVDA.
 

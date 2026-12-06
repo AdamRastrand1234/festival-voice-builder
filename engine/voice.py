@@ -561,14 +561,10 @@ def chunks(text):
                 yield " ".join(words[start:start + 34])
 
 
-def synthesize(work, method, profile, text, destination, language, inventory, *, keep_source_runs=None):
-    if method in {"hybrid", "neural"}:
+def synthesize(work, method, profile, text, destination, language, inventory):
+    if method == "hybrid":
         from hybrid import speak_hybrid
-
-        if method == "neural" and destination.suffix != ".npz":
-            raise ValueError("Neural Unit Selection expects an .npz destination for Vocos conditioning.")
-        return speak_hybrid(work, profile, text, destination, language, inventory, conditioning=method == "neural",
-                            keep_source_runs=keep_source_runs)
+        return speak_hybrid(work, profile, text, destination, language, inventory)
     if method == "hts":
         from hts_voice import speak_hts
         return speak_hts(work, profile, text, destination, language, inventory)
@@ -644,8 +640,6 @@ def project_address(identifier):
 
 
 def train(args):
-    if args.method == "neural" and (not args.proof or args.proof.suffix != ".npz" or not args.corpus):
-        raise ValueError("Neural Unit Selection needs destinations for conditioning and coarticulation data.")
     address = project_address(args.voice)
     aligned = address / "alignment"
     work = variant_address(address, args.method, args.profile, args.generation)
@@ -662,14 +656,7 @@ def train(args):
         build_multisyn(work, aligned, args.profile)
     elif args.method == "hybrid":
         from hybrid import build_hybrid
-
         build_hybrid(work, aligned, args.profile)
-    elif args.method == "neural":
-        from coarticulation_bank import export_corpus
-        from hybrid import build_neural_bank
-
-        build_neural_bank(work, aligned, args.profile, args.hybrid_generation)
-        export_corpus(work, args.profile, args.corpus, emit)
     elif args.method == "hts":
         from hts_voice import build_hts
         build_hts(work, aligned, args.profile)
@@ -680,17 +667,13 @@ def train(args):
     if not sentence:
         raise ValueError("This language requires a new validation sentence in the target language.")
     emit("Validating speech from new text")
-    neural = args.method == "neural"
-    output = args.proof if neural else work / "verified.wav"
-    metrics = synthesize(work, args.method, args.profile, sentence, output, args.language, source["inventory"],
-                         keep_source_runs=args.keep_source_runs)
-    if args.proof and not neural:
-        shutil.copyfile(output, args.proof)
+    metrics = synthesize(work, args.method, args.profile, sentence, work / "verified.wav", args.language,
+                         source["inventory"])
+    if args.proof:
+        shutil.copyfile(work / "verified.wav", args.proof)
     record_json(work / "model.json", {"method": args.method, "profile": args.profile,
-                "keep_source_runs": bool(args.keep_source_runs),
                 "language": args.language, "metrics": metrics, "clips": len(source["files"])})
-    stage = "Selected recording spans for Vocos validation" if neural else "Trained voice produced a valid WAV"
-    emit(stage, **metrics, clips=len(source["files"]))
+    emit("Trained voice produced a valid WAV", **metrics, clips=len(source["files"]))
 
 
 def export_alignment(aligned, destination):
@@ -750,18 +733,14 @@ def command_line():
     for name in ("train", "speak", "units", "remove"):
         command = commands.add_parser(name)
         command.add_argument("voice")
-        command.add_argument("method", choices=("clunits", "multisyn", "hybrid", "neural", "cluster", "cluster-rf", "hts"))
+        command.add_argument("method", choices=("clunits", "multisyn", "hybrid", "cluster", "cluster-rf", "hts"))
         command.add_argument("profile", choices=("maximum",) if name == "train" else CLUNIT_PROFILES)
         command.add_argument("--generation")
-        if name in {"train", "speak"}:
-            command.add_argument("--keep-source-runs", action="store_true", default=None)
         if name == "train":
             command.add_argument("language")
             command.add_argument("clips", type=Path)
             command.add_argument("wavs", type=Path)
             command.add_argument("--proof", type=Path)
-            command.add_argument("--corpus", type=Path)
-            command.add_argument("--hybrid-generation")
             command.add_argument("--alignment", type=Path)
             command.add_argument("--check-text")
         elif name == "speak":
@@ -803,14 +782,14 @@ def command_line():
     if not (work / "model.json").is_file():
         raise ValueError("This voice variant has not passed synthesis validation.")
     if args.action == "units":
-        if args.method not in {"clunits", "multisyn", "hybrid", "neural"}:
+        if args.method not in {"clunits", "multisyn", "hybrid"}:
             raise ValueError("This synthesis method has no recorded audio units.")
         from unit_index import unit_index
         count = unit_index(work, address / "alignment", args.method, args.output)
         emit("Indexed recorded Festival audio units", count=count)
         return
     result = synthesize(work, args.method, args.profile, args.text.read_text(encoding="utf-8-sig"), args.output,
-                        source["language"], source["inventory"], keep_source_runs=args.keep_source_runs)
+                        source["language"], source["inventory"])
     emit("Synthesis complete", **result)
 
 
