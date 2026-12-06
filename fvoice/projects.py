@@ -17,7 +17,7 @@ from .media import (ENGINE, FORMATS, RUNTIME, audio_conversion, engine_command, 
                     linux_path, load_output_folder, store_output_folder)
 from .processes import JobProcess, run_progress
 from .transcribe import LANGUAGES, MODEL_REVISION, RATE, identify_language, read_json, write_json
-from .vocoder import PHRASE_MODEL_VERSION, acoustic_path
+from .vocoder import RECORDING_MODEL_VERSION, acoustic_path
 
 MAXIMUM_PROFILE = "maximum"
 QUALITY = {"basic": "Fast / Basic", "standard": "Standard", "high": "High Quality", MAXIMUM_PROFILE: "Maximum Quality"}
@@ -456,7 +456,7 @@ class Projects:
                 trained_acoustic = acoustic_path(previous) if method == "neural" and previous else None
                 upgrade = method == "neural" and previous and (
                     not trained_acoustic or not trained_acoustic.is_file() or
-                    (previous.get("metrics") or {}).get("acoustic_model") != PHRASE_MODEL_VERSION)
+                    (previous.get("metrics") or {}).get("acoustic_model") != RECORDING_MODEL_VERSION)
                 if key not in force and not upgrade and previous and previous["engine_id"] == data["engine_id"]:
                     (completed if previous["state"] == "ready" else review).append(key)
                     continue
@@ -484,14 +484,16 @@ class Projects:
                         if hybrid.get("engine_id") == data["engine_id"] and hybrid.get("generation"):
                             args += ("--hybrid-generation", hybrid["generation"])
                         result = run_engine(*args, "--proof", linux_path(features), "--corpus", linux_path(corpus),
+                                            "--keep-source-runs",
                                             check=check, report=report)
-                        report("Fitting continuous speech from the selected recordings", variant=key)
-                        command = [sys.executable, "-m", "fvoice.phrase_model", str(corpus),
-                                   str(prepared_wavs(data)), str(acoustic)]
+                        report("Learning speech timing from the original recordings", variant=key)
+                        command = [sys.executable, "-m", "fvoice.recording_voice", str(corpus), str(acoustic)]
                         if project["device"] != "auto":
                             command += ["--device", project["device"]]
+                        if trained_acoustic and trained_acoustic.is_file() and previous["engine_id"] == data["engine_id"]:
+                            command += ["--timing-from", str(trained_acoustic)]
                         result.update(run_progress(command, check, report))
-                        report("Reconstructing the validation speech with Vocos", variant=key)
+                        report("Rendering the validation speech from the selected recordings", variant=key)
                         result.update(run_progress([sys.executable, "-m", "fvoice.vocoder", "--render",
                                                     str(features), str(rendered), "--acoustic", str(acoustic)],
                                                    check, report))
@@ -552,7 +554,7 @@ class Projects:
             raise ValueError("Select a trained, current variant.")
         return variant
 
-    def speak(self, project, key, text, destination=None):
+    def speak(self, project, key, text, destination=None, *, realtime=False):
         if not isinstance(text, str) or not text.strip() or len(text) > 25000 or "\0" in text:
             raise ValueError("Enter between 1 and 25,000 characters of text.")
         variant = self.ready_variant(project, key, allow_review=destination is None)
@@ -571,7 +573,7 @@ class Projects:
                     features = Path(temporary) / "speech.npz"
                     stats = run_engine(*args, linux_path(features), *variant_args(variant))
                     staged = features.with_suffix(".wav")
-                    stats.update(render(features, staged, acoustic=acoustic_path(variant)))
+                    stats.update(render(features, staged, acoustic=acoustic_path(variant), realtime=realtime))
                     staged.replace(path)
             else:
                 stats = run_engine(*args, linux_path(path), *variant_args(variant))

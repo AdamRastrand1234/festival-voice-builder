@@ -263,7 +263,7 @@ function renderVariants(data) {
       (voice.installed && voice.state === "ready" ? " · NVDA" : ""));
     if (voice.method === "neural" && ["ready", "review"].includes(voice.state) &&
         voice.metrics?.acoustic_model !== sessionState.neuralAcousticModel) {
-      state.append(node("p", "Rebuild to train the current phrase model from your recordings."));
+      state.append(node("p", "Rebuild to use the current recording-based renderer."));
     }
     const actions = node("td");
     if (voice.state === "ready") {

@@ -561,13 +561,14 @@ def chunks(text):
                 yield " ".join(words[start:start + 34])
 
 
-def synthesize(work, method, profile, text, destination, language, inventory):
+def synthesize(work, method, profile, text, destination, language, inventory, *, keep_source_runs=None):
     if method in {"hybrid", "neural"}:
         from hybrid import speak_hybrid
 
         if method == "neural" and destination.suffix != ".npz":
             raise ValueError("Neural Unit Selection expects an .npz destination for Vocos conditioning.")
-        return speak_hybrid(work, profile, text, destination, language, inventory, conditioning=method == "neural")
+        return speak_hybrid(work, profile, text, destination, language, inventory, conditioning=method == "neural",
+                            keep_source_runs=keep_source_runs)
     if method == "hts":
         from hts_voice import speak_hts
         return speak_hts(work, profile, text, destination, language, inventory)
@@ -681,10 +682,12 @@ def train(args):
     emit("Validating speech from new text")
     neural = args.method == "neural"
     output = args.proof if neural else work / "verified.wav"
-    metrics = synthesize(work, args.method, args.profile, sentence, output, args.language, source["inventory"])
+    metrics = synthesize(work, args.method, args.profile, sentence, output, args.language, source["inventory"],
+                         keep_source_runs=args.keep_source_runs)
     if args.proof and not neural:
         shutil.copyfile(output, args.proof)
     record_json(work / "model.json", {"method": args.method, "profile": args.profile,
+                "keep_source_runs": bool(args.keep_source_runs),
                 "language": args.language, "metrics": metrics, "clips": len(source["files"])})
     stage = "Selected recording spans for Vocos validation" if neural else "Trained voice produced a valid WAV"
     emit(stage, **metrics, clips=len(source["files"]))
@@ -750,6 +753,8 @@ def command_line():
         command.add_argument("method", choices=("clunits", "multisyn", "hybrid", "neural", "cluster", "cluster-rf", "hts"))
         command.add_argument("profile", choices=("maximum",) if name == "train" else CLUNIT_PROFILES)
         command.add_argument("--generation")
+        if name in {"train", "speak"}:
+            command.add_argument("--keep-source-runs", action="store_true", default=None)
         if name == "train":
             command.add_argument("language")
             command.add_argument("clips", type=Path)
@@ -805,7 +810,7 @@ def command_line():
         emit("Indexed recorded Festival audio units", count=count)
         return
     result = synthesize(work, args.method, args.profile, args.text.read_text(encoding="utf-8-sig"), args.output,
-                        source["language"], source["inventory"])
+                        source["language"], source["inventory"], keep_source_runs=args.keep_source_runs)
     emit("Synthesis complete", **result)
 
 

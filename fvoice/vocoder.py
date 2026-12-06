@@ -1,4 +1,4 @@
-"""Reconstruct the selected Festival units with the official Vocos mel model."""
+"""Render the selected Festival recordings with the voice's neural decoder."""
 
 import argparse
 from functools import lru_cache
@@ -15,6 +15,7 @@ CHECKPOINT = RUNTIME / "vocos-mel-24khz" / "pytorch_model.bin"
 MODEL = "charactr/vocos-mel-24khz"
 COARTICULATION_VERSION = "coarticulation-1"
 PHRASE_MODEL_VERSION = "phrase-flow-1"
+RECORDING_MODEL_VERSION = "recording-codec-1"
 REVISION = "0feb3fdd929bcd6649e0e7c5a688cf7dd012ef21"
 SHA256 = "97ec976ad1fd67a33ab2682d29c0ac7df85234fae875aefcc5fb215681a91b2a"
 SIZE = 54365991
@@ -160,13 +161,20 @@ def _vocoder():
     return Vocoder()
 
 
-@lru_cache(maxsize=3)
-def _acoustic_model(path, revision, device):
+@lru_cache(maxsize=6)
+def _acoustic_version(path, revision):
     from safetensors import safe_open
 
     with safe_open(path, framework="pt", device="cpu") as weights:
-        version = (weights.metadata() or {}).get("version")
-    if version == PHRASE_MODEL_VERSION:
+        return (weights.metadata() or {}).get("version")
+
+
+@lru_cache(maxsize=3)
+def _acoustic_model(path, revision, device):
+    version = _acoustic_version(path, revision)
+    if version == RECORDING_MODEL_VERSION:
+        from .recording_voice import load_model
+    elif version == PHRASE_MODEL_VERSION:
         from .phrase_model import load_model
     elif version == COARTICULATION_VERSION:
         from .coarticulation import load_model
@@ -182,15 +190,31 @@ def voice_model(path, device):
 
 def acoustic_path(variant):
     if (variant.get("proof") and (variant.get("metrics") or {}).get("acoustic_model") in
-            {COARTICULATION_VERSION, PHRASE_MODEL_VERSION}):
+            {COARTICULATION_VERSION, PHRASE_MODEL_VERSION, RECORDING_MODEL_VERSION}):
         return Path(variant["proof"]).with_suffix(".safetensors")
     return None
 
 
-def warm(acoustic=None):
+def recorded_voice(acoustic, realtime):
+    import torch
+
+    from .recording_codec import recording_codec
+
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    with _model_lock:
+        decoder = None if realtime and device.type == "cpu" else recording_codec()
+        return voice_model(acoustic, device), decoder
+
+
+def warm(acoustic=None, *, realtime=False):
     import numpy as np
     import torch
 
+    if acoustic and _acoustic_version(acoustic, acoustic.stat().st_mtime_ns) == RECORDING_MODEL_VERSION:
+        _, decoder = recorded_voice(acoustic, realtime)
+        if decoder is not None:
+            decoder.render(np.zeros(OUTPUT_RATE // 16, dtype=np.float32))
+        return
     with _model_lock:
         model = _vocoder()
         mel = np.full((8, MELS), -14, dtype=np.float32)
@@ -208,17 +232,13 @@ def warm(acoustic=None):
         model.decode(mel, head=head)
 
 
-def render(source, destination, *, minimum_frames=OUTPUT_RATE // 100, acoustic=None):
+def render(source, destination, *, minimum_frames=OUTPUT_RATE // 100, acoustic=None, realtime=False):
     import numpy as np
     from scipy.signal import resample_poly
 
     started = time.monotonic()
     pcm, spans, *timing = load_conditioning(source, phonetic_timing=bool(acoustic))
-    with _model_lock:
-        model = _vocoder()
-    extra = {}
-    head = None
-    duration_plan = None
+    version = _acoustic_version(acoustic, acoustic.stat().st_mtime_ns) if acoustic else None
     if acoustic:
         origins, units, phrases = timing
         if (origins.shape != (len(spans),) or units.ndim != 2 or units.shape[1] != 8 or
@@ -226,50 +246,59 @@ def render(source, destination, *, minimum_frames=OUTPUT_RATE // 100, acoustic=N
                 phrases.ndim != 1 or not len(phrases) or phrases[0] != 0 or phrases[-1] >= len(units) or
                 np.any(np.diff(phrases) <= 0)):
             raise ValueError("Festival returned an invalid phonetic timeline.")
-        acoustic_model = voice_model(acoustic, model.device)
-        version = getattr(acoustic_model, "acoustic_version", COARTICULATION_VERSION)
-        if version == PHRASE_MODEL_VERSION:
-            from .phrase_model import reconstruct
+    if version == RECORDING_MODEL_VERSION:
+        from .recording_codec import MODEL as CODEC_MODEL
 
-            mel, duration_plan = reconstruct(acoustic_model, pcm, spans, origins, units, phrases,
-                                             include_durations=True)
-            head = getattr(acoustic_model, "waveform_head", None)
-        else:
-            from .acoustic import selected_recordings
-            from .coarticulation import reconstruct
-
-            raw = selected_recordings(pcm, spans, origins)
-            mel = reconstruct(acoustic_model, raw, units, phrases)
-        length = (int(spans[:, 1].sum()) * UP + DOWN - 1) // DOWN
-        extra["acoustic_model"] = version
+        voice, decoder = recorded_voice(acoustic, realtime)
+        samples = voice.render(pcm, spans, units, phrases, decoder)
+        vocoder = CODEC_MODEL if decoder is not None else "recorded-waveform"
     else:
-        mel, length = condition(pcm, spans)
-    wave24 = model.decode(mel, head=head)[:length]
-    samples = resample_poly(wave24, DOWN, UP)[:int(spans[:, 1].sum())]
-    if duration_plan is not None and len(samples) >= minimum_frames:
-        from .clarity import restore_clarity
+        with _model_lock:
+            decoder = _vocoder()
+        head = None
+        if acoustic:
+            voice = voice_model(acoustic, decoder.device)
+            if version == PHRASE_MODEL_VERSION:
+                from .phrase_model import reconstruct
 
-        samples = restore_clarity(samples, pcm, spans, units, duration_plan)
-        extra["recording_clarity"] = True
+                mel = reconstruct(voice, pcm, spans, origins, units, phrases)
+                head = getattr(voice, "waveform_head", None)
+            else:
+                from .acoustic import selected_recordings
+                from .coarticulation import reconstruct
+
+                raw = selected_recordings(pcm, spans, origins)
+                mel = reconstruct(voice, raw, units, phrases)
+            length = (int(spans[:, 1].sum()) * UP + DOWN - 1) // DOWN
+        else:
+            mel, length = condition(pcm, spans)
+        wave24 = decoder.decode(mel, head=head)[:length]
+        samples = resample_poly(wave24, DOWN, UP)[:int(spans[:, 1].sum())]
+        vocoder = MODEL
+    if len(samples) < minimum_frames:
+        raise RuntimeError("The neural renderer returned speech that was too short.")
     limit = float(np.max(np.abs(samples)))
-    if not np.isfinite(limit) or len(samples) < minimum_frames:
-        raise RuntimeError("Vocos returned invalid or too short speech.")
+    if not np.isfinite(limit):
+        raise RuntimeError("The neural renderer returned invalid speech.")
     if limit > 0.98:
         samples *= 0.98 / limit
     output = np.rint(samples * 32768).astype("<i2")
     if np.count_nonzero(np.abs(output) > 150) < min(OUTPUT_RATE // 10, max(1, len(output) // 40)):
-        raise RuntimeError("Vocos returned silent speech.")
+        raise RuntimeError("The neural renderer returned silent speech.")
     with wave.open(str(destination) if isinstance(destination, Path) else destination, "wb") as file:
         file.setparams((1, 2, OUTPUT_RATE, 0, "NONE", "not compressed"))
         file.writeframes(output.tobytes())
-    return {"seconds": round(len(output) / OUTPUT_RATE, 4), "peak": int(np.max(np.abs(output))),
-            "rms_dbfs": round(float(10 * np.log10(np.mean(samples**2))), 2),
-            "vocoder": MODEL, "vocoder_seconds": round(time.monotonic() - started, 3), **extra}
+    result = {"seconds": round(len(output) / OUTPUT_RATE, 4), "peak": int(np.max(np.abs(output))),
+              "rms_dbfs": round(float(10 * np.log10(np.mean(samples**2))), 2),
+              "vocoder": vocoder, "vocoder_seconds": round(time.monotonic() - started, 3)}
+    if version is not None:
+        result["acoustic_model"] = version
+    return result
 
 
-def wav_bytes(conditioning, acoustic=None):
+def wav_bytes(conditioning, acoustic=None, *, realtime=False):
     output = io.BytesIO()
-    render(io.BytesIO(conditioning), output, acoustic=acoustic)
+    render(io.BytesIO(conditioning), output, acoustic=acoustic, realtime=realtime)
     return output.getvalue()
 
 
@@ -290,4 +319,4 @@ if __name__ == "__main__":
             staged.replace(destination)
         finally:
             staged.unlink(missing_ok=True)
-        print(json.dumps({"stage": "Vocos rebuilt the validation speech", **result}), flush=True)
+        print(json.dumps({"stage": "Rendered the validation speech", **result}), flush=True)

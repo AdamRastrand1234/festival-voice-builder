@@ -178,6 +178,8 @@ Write-Host 'Verifying the complete official NVIDIA Parakeet TDT 0.6B v3 model'
 Invoke-Checked $Python @('-m', 'fvoice.install_model', (Join-Path $fvbRuntime 'parakeet-v3'))
 Write-Host 'Verifying the official Vocos model for Neural Unit Selection'
 Invoke-Checked $Python @('-m', 'fvoice.vocoder', '--install')
+Write-Host 'Verifying the official Descript audio codec for Neural Unit Selection'
+Invoke-Checked $Python @('-m', 'fvoice.recording_codec', '--install')
 
 if (-not (Test-Path -LiteralPath (Join-Path $fvbVm 'ready'))) {
     Write-Host 'Preparing Festival, FestVox, eSpeak NG and FFmpeg in the folder-local guest'

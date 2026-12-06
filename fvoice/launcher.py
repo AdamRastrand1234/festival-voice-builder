@@ -17,6 +17,7 @@ import webbrowser
 
 from .install_model import FILES as MODEL_FILES, SIZE as MODEL_SIZE
 from .media import DATA, ROOT, RUNTIME
+from .recording_codec import DIRECTORY as CODEC_DIRECTORY, FILES as CODEC_FILES
 from .transcribe import read_json, write_json
 from .vocoder import CHECKPOINT as VOCOS_CHECKPOINT, SIZE as VOCOS_SIZE
 
@@ -41,22 +42,23 @@ RUNTIME_FILES = (
 
 def check_installation():
     checkpoint = RUNTIME / "parakeet-v3/model.safetensors"
-    resources = [checkpoint, VOCOS_CHECKPOINT, *(RUNTIME / "parakeet-v3" / name for name in MODEL_FILES),
+    expected_sizes = {checkpoint: MODEL_SIZE, VOCOS_CHECKPOINT: VOCOS_SIZE,
+                      **{CODEC_DIRECTORY / name: size for name, (size, _) in CODEC_FILES.items()}}
+    resources = [*expected_sizes, *(RUNTIME / "parakeet-v3" / name for name in MODEL_FILES),
                  *(RUNTIME / name for name in RUNTIME_FILES),
                  *(ROOT / name for name in ("web/index.html", "web/app.js", "web/style.css", "engine/voice.py",
                                             "engine/conditioning.py", "engine/coarticulation_bank.py",
                                             "fvoice/vocoder.py", "fvoice/acoustic.py", "fvoice/coarticulation.py",
-                                            "fvoice/phrase_model.py", "fvoice/voice_vocoder.py", "fvoice/clarity.py",
+                                            "fvoice/phrase_model.py", "fvoice/voice_vocoder.py",
+                                            "fvoice/recording_voice.py", "fvoice/recording_codec.py", "fvoice/source_wave.py",
                                             "FestivalSpeechSynthesizer.nvda-addon"))]
     for path in resources:
         try:
             details = path.stat()
             minimum = 0 if path == RUNTIME / "vm/ready" else 1
             ready = S_ISREG(details.st_mode) and details.st_size >= minimum
-            if path == checkpoint:
-                ready = ready and details.st_size == MODEL_SIZE
-            elif path == VOCOS_CHECKPOINT:
-                ready = ready and details.st_size == VOCOS_SIZE
+            if path in expected_sizes:
+                ready = ready and details.st_size == expected_sizes[path]
         except OSError:
             ready = False
         if not ready:

@@ -265,18 +265,51 @@ def build_neural_bank(work, aligned, profile, generation=None):
     checkpoint(work, "Reusing the trained Hybrid unit bank", copy_bank)
 
 
-def select_units(database, context, flags, predicted, limit):
+def difficult_joins(database, context, sequence):
+    indices = np.asarray(sequence)
+    units = database["ranges"][indices]
+    same_clip = units[:-1, 0] == units[1:, 0]
+    continuous = same_clip & (np.abs(units[:-1, 2] - units[1:, 1]) <= 2)
+    voiced = (units[:-1, 3] > 0) & (units[1:, 3] > 0)
+    pitch = np.abs(np.log(np.maximum(1, units[:-1, 3]) / np.maximum(1, units[1:, 3])))
+    spectra = database["join"][indices]
+    timbre = np.mean((spectra[:-1, 1] - spectra[1:, 0])**2, axis=1)
+    same_phone = context[:-1, 2] == context[1:, 2]
+    joins = ~continuous & voiced & ((pitch > .17) | (same_phone & (timbre > 1.15)))
+    replace = np.r_[False, joins] | np.r_[joins, False]
+    edges = np.r_[0, np.flatnonzero(~continuous) + 1, len(units)]
+    for first, last in zip(edges[:-1], edges[1:]):
+        if last - first <= 4 and np.any(replace[first:last]):
+            replace[first:last] = True
+    return replace, continuous
+
+
+def select_units(database, context, flags, predicted, limit, keep_source_runs=False):
+    reference = select_units(database, context, flags, predicted, limit) if keep_source_runs else None
+    changeable, locked_joins = difficult_joins(database, context, reference) if keep_source_runs else (None, None)
     choices = []
     losses = []
     history = []
     for position, (target, settings, forecast) in enumerate(zip(context, flags, predicted)):
         candidates = database["by_phone"][(int(target[2]), int(settings[0]))]
+        if keep_source_runs and not changeable[position]:
+            candidates = np.asarray([reference[position]], dtype=candidates.dtype)
         actuals = database["features"][candidates]
         residual = actuals - forecast
         acoustic = 0.70 * np.mean(residual[:, 3:] ** 2, axis=1) + 0.12 * np.sum(residual[:, :3] ** 2, axis=1)
         context_cost = (database["contexts"][candidates] != target) @ np.asarray([0.11, 0.28, 0, 0.29, 0.12])
         target_cost = acoustic + context_cost + 0.09 * np.sum(database["flags"][candidates] != settings, axis=1)
         best = np.argpartition(target_cost, min(len(candidates) - 1, limit - 1))[:limit]
+        if keep_source_runs and changeable[position]:
+            original = np.searchsorted(candidates, reference[position])
+            recordings = database["ranges"][candidates]
+            lengths = recordings[:, 2] - recordings[:, 1]
+            context_errors = (database["contexts"][candidates, 1:4:2] != target[1:4:2]).sum(axis=1)
+            compatible = ((np.abs(np.log(lengths / lengths[original])) <= .45) &
+                          (context_errors <= context_errors[original]) &
+                          (target_cost <= target_cost[original] + 1.05))
+            best = np.union1d(best[compatible[best]], [original])
+            target_cost = target_cost + .32 * (candidates != reference[position])
         current = candidates[best]
         current_cost = target_cost[best]
         if position:
@@ -288,7 +321,15 @@ def select_units(database, context, flags, predicted, limit):
             same_clip = previous_ranges[:, 0, None] == current_ranges[None, :, 0]
             same_time = abs(previous_ranges[:, 2, None] - current_ranges[None, :, 1]) <= 2
             continuous = same_clip & same_time
-            weights = losses[-1][:, None] + np.where(continuous, -0.5, 0.33 + 0.40 * join)
+            if keep_source_runs:
+                before, after = previous_ranges[:, 3, None], current_ranges[None, :, 3]
+                mismatch = np.abs(np.log(np.maximum(1, before) / np.maximum(1, after)))
+                pitch_cost = np.where((before > 0) & (after > 0), .86 * (mismatch / .18).clip(0, 3)**2, 0)
+                weights = losses[-1][:, None] + np.where(continuous, -1.32, .62 + .53 * join + pitch_cost)
+                if locked_joins[position - 1]:
+                    weights = np.where(continuous, weights, np.inf)
+            else:
+                weights = losses[-1][:, None] + np.where(continuous, -0.5, 0.33 + 0.40 * join)
             source = np.argmin(weights, axis=0)
             current_cost += weights[source, np.arange(len(current))]
             history.append(source)
@@ -361,6 +402,8 @@ def load_hybrid_voice(work):
     from voice import load_json
 
     model_info = load_json(work / "hybrid.json")
+    if (work / "model.json").is_file():
+        model_info["keep_source_runs"] = bool(load_json(work / "model.json").get("keep_source_runs"))
     index = {symbol: position for position, symbol in enumerate(model_info["symbols"])}
     with np.load(work / "recorded-units.npz") as archive:
         database = dict(archive)
@@ -378,11 +421,13 @@ def load_hybrid_voice(work):
 
 
 def speak_hybrid(work, profile, text, destination, language, phone_inventory, *, loaded=None, frontend=None,
-                 lookup=None, conditioning=False):
+                 lookup=None, conditioning=False, keep_source_runs=None):
     from voice import check_wave, chunks, tool
 
     start = time.monotonic()
     model_info, index, database, weights, biases = loaded or load_hybrid_voice(work)
+    if keep_source_runs is None:
+        keep_source_runs = model_info.get("keep_source_runs", False)
     _, _, limit, periods = PROFILES[profile]
     lookup = lookup or Pronouncer(language)
     if conditioning:
@@ -425,7 +470,7 @@ def speak_hybrid(work, profile, text, destination, language, phone_inventory, *,
                 context = np.asarray([row[2] for row in phonetics for _ in range(2)], dtype=np.int32)
                 flags = np.asarray([(half, *row[3:]) for row in phonetics for half in range(2)], dtype=np.int8)
                 predicted = predict(encode_predictors(context, flags, len(index)), weights, biases)
-                sequence = select_units(database, context, flags, predicted, limit)
+                sequence = select_units(database, context, flags, predicted, limit, keep_source_runs)
                 selection.update(np.asarray(sequence, dtype="<i4").tobytes())
                 if conditioning:
                     voiced = np.isin(context[:, 2], voiced_phones)
