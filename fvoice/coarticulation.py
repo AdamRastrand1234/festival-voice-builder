@@ -90,7 +90,7 @@ def progress(stage, **fields):
     print(json.dumps({"stage": stage, **fields}), flush=True)
 
 
-def training_examples(corpus, wavs):
+def training_examples(corpus, wavs, *, by_clip=None):
     with np.load(corpus, allow_pickle=False) as file:
         files, ranges, phones, flags, donors, bounds, held_out, count = (
             file[key] for key in ("files", "ranges", "phones", "flags", "donors", "bounds", "held_out", "phone_count"))
@@ -109,12 +109,14 @@ def training_examples(corpus, wavs):
             continue
         gold = np.arange(first, last)
         alternate = donors[first:last]
+        pair = paired_example(mels, ranges, phones, flags, gold, alternate)
+        if by_clip is not None:
+            by_clip[clip] = pair
         if held_out[clip]:
-            validate.append(paired_example(mels, ranges, phones, flags, gold, alternate))
+            validate.append(pair)
         else:
             alternate_take = np.where((np.cumsum(rng.random(len(gold)) < .20) % 2).astype(bool), alternate, gold)
-            train.append((paired_example(mels, ranges, phones, flags, gold, alternate),
-                          paired_example(mels, ranges, phones, flags, gold, alternate_take)))
+            train.append((pair, paired_example(mels, ranges, phones, flags, gold, alternate_take)))
     if not train or not validate:
         raise ValueError("There is too little aligned speech to fit the coarticulation model.")
     return train, validate, int(count)

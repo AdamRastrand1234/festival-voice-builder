@@ -17,7 +17,7 @@ from .media import (ENGINE, FORMATS, RUNTIME, audio_conversion, engine_command, 
                     linux_path, load_output_folder, store_output_folder)
 from .processes import JobProcess, run_progress
 from .transcribe import LANGUAGES, MODEL_REVISION, RATE, identify_language, read_json, write_json
-from .vocoder import acoustic_path
+from .vocoder import PHRASE_MODEL_VERSION, acoustic_path
 
 MAXIMUM_PROFILE = "maximum"
 QUALITY = {"basic": "Fast / Basic", "standard": "Standard", "high": "High Quality", MAXIMUM_PROFILE: "Maximum Quality"}
@@ -454,7 +454,9 @@ class Projects:
                 old = project["variants"].get(key)
                 previous = old if old and old["state"] in {"ready", "review"} else None
                 trained_acoustic = acoustic_path(previous) if method == "neural" and previous else None
-                upgrade = method == "neural" and previous and (not trained_acoustic or not trained_acoustic.is_file())
+                upgrade = method == "neural" and previous and (
+                    not trained_acoustic or not trained_acoustic.is_file() or
+                    (previous.get("metrics") or {}).get("acoustic_model") != PHRASE_MODEL_VERSION)
                 if key not in force and not upgrade and previous and previous["engine_id"] == data["engine_id"]:
                     (completed if previous["state"] == "ready" else review).append(key)
                     continue
@@ -484,7 +486,7 @@ class Projects:
                         result = run_engine(*args, "--proof", linux_path(features), "--corpus", linux_path(corpus),
                                             check=check, report=report)
                         report("Fitting continuous speech from the selected recordings", variant=key)
-                        command = [sys.executable, "-m", "fvoice.coarticulation", str(corpus),
+                        command = [sys.executable, "-m", "fvoice.phrase_model", str(corpus),
                                    str(prepared_wavs(data)), str(acoustic)]
                         if project["device"] != "auto":
                             command += ["--device", project["device"]]

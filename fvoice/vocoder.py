@@ -14,6 +14,7 @@ from .media import RUNTIME
 CHECKPOINT = RUNTIME / "vocos-mel-24khz" / "pytorch_model.bin"
 MODEL = "charactr/vocos-mel-24khz"
 COARTICULATION_VERSION = "coarticulation-1"
+PHRASE_MODEL_VERSION = "phrase-flow-1"
 REVISION = "0feb3fdd929bcd6649e0e7c5a688cf7dd012ef21"
 SHA256 = "97ec976ad1fd67a33ab2682d29c0ac7df85234fae875aefcc5fb215681a91b2a"
 SIZE = 54365991
@@ -135,7 +136,7 @@ class Vocoder:
         self.model.load_state_dict(torch.load(CHECKPOINT, map_location="cpu", weights_only=True))
         self.model.eval().to(self.device)
 
-    def decode(self, mel, block=512):
+    def decode(self, mel, block=512, *, head=None):
         import numpy as np
         import torch
 
@@ -148,7 +149,8 @@ class Vocoder:
                 end = min(start + block, last)
                 left, right = max(0, start - context), min(last, end + context)
                 stack = torch.from_numpy(mel[left:right + 1].T.copy()).unsqueeze(0).to(self.device)
-                decoded = self.model.decode(stack)[0]
+                decoded = self.model.decode(stack) if head is None else head(self.model.backbone(stack))
+                decoded = decoded[0]
                 parts.append(decoded[(start - left) * HOP:(end - left) * HOP].cpu().numpy())
         return np.concatenate(parts)
 
@@ -160,7 +162,16 @@ def _vocoder():
 
 @lru_cache(maxsize=3)
 def _acoustic_model(path, revision, device):
-    from .coarticulation import load_model
+    from safetensors import safe_open
+
+    with safe_open(path, framework="pt", device="cpu") as weights:
+        version = (weights.metadata() or {}).get("version")
+    if version == PHRASE_MODEL_VERSION:
+        from .phrase_model import load_model
+    elif version == COARTICULATION_VERSION:
+        from .coarticulation import load_model
+    else:
+        raise ValueError("This acoustic model version is unavailable. Rebuild the neural variant.")
 
     return load_model(path, device)
 
@@ -170,19 +181,31 @@ def voice_model(path, device):
 
 
 def acoustic_path(variant):
-    if variant.get("proof") and (variant.get("metrics") or {}).get("acoustic_model") == COARTICULATION_VERSION:
+    if (variant.get("proof") and (variant.get("metrics") or {}).get("acoustic_model") in
+            {COARTICULATION_VERSION, PHRASE_MODEL_VERSION}):
         return Path(variant["proof"]).with_suffix(".safetensors")
     return None
 
 
 def warm(acoustic=None):
     import numpy as np
+    import torch
 
     with _model_lock:
         model = _vocoder()
-        model.decode(np.full((8, MELS), -14, dtype=np.float32))
+        mel = np.full((8, MELS), -14, dtype=np.float32)
+        head = None
         if acoustic:
-            voice_model(acoustic, model.device)
+            acoustic_model = voice_model(acoustic, model.device)
+            head = getattr(acoustic_model, "waveform_head", None)
+            if getattr(acoustic_model, "acoustic_version", None) == PHRASE_MODEL_VERSION:
+                from .acoustic import CONTROL_COUNT
+
+                with torch.inference_mode():
+                    acoustic_model.generate(torch.from_numpy(mel).to(model.device)[None],
+                                            torch.zeros((1, len(mel)), device=model.device, dtype=torch.long),
+                                            torch.zeros((1, len(mel), CONTROL_COUNT), device=model.device))
+        model.decode(mel, head=head)
 
 
 def render(source, destination, *, minimum_frames=OUTPUT_RATE // 100, acoustic=None):
@@ -194,24 +217,32 @@ def render(source, destination, *, minimum_frames=OUTPUT_RATE // 100, acoustic=N
     with _model_lock:
         model = _vocoder()
     extra = {}
+    head = None
     if acoustic:
-        from .acoustic import selected_recordings
-        from .coarticulation import reconstruct
-
         origins, units, phrases = timing
         if (origins.shape != (len(spans),) or units.ndim != 2 or units.shape[1] != 8 or
                 not len(units) or np.any(units[:, 0] <= 0) or units[:, 0].sum() != spans[:, 1].sum() or
                 phrases.ndim != 1 or not len(phrases) or phrases[0] != 0 or phrases[-1] >= len(units) or
                 np.any(np.diff(phrases) <= 0)):
             raise ValueError("Festival returned an invalid phonetic timeline.")
-        raw = selected_recordings(pcm, spans, origins)
         acoustic_model = voice_model(acoustic, model.device)
-        mel = reconstruct(acoustic_model, raw, units, phrases)
+        version = getattr(acoustic_model, "acoustic_version", COARTICULATION_VERSION)
+        if version == PHRASE_MODEL_VERSION:
+            from .phrase_model import reconstruct
+
+            mel = reconstruct(acoustic_model, pcm, spans, origins, units, phrases)
+            head = getattr(acoustic_model, "waveform_head", None)
+        else:
+            from .acoustic import selected_recordings
+            from .coarticulation import reconstruct
+
+            raw = selected_recordings(pcm, spans, origins)
+            mel = reconstruct(acoustic_model, raw, units, phrases)
         length = (int(spans[:, 1].sum()) * UP + DOWN - 1) // DOWN
-        extra["acoustic_model"] = COARTICULATION_VERSION
+        extra["acoustic_model"] = version
     else:
         mel, length = condition(pcm, spans)
-    wave24 = model.decode(mel)[:length]
+    wave24 = model.decode(mel, head=head)[:length]
     samples = resample_poly(wave24, DOWN, UP)[:int(spans[:, 1].sum())]
     limit = float(np.max(np.abs(samples)))
     if not np.isfinite(limit) or len(samples) < minimum_frames:

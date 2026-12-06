@@ -64,10 +64,12 @@ def timing_controls(units, phrases=(0,)):
     return phone.astype(np.int64), features
 
 
-def selected_recordings(pcm, spans, origins):
+def selected_recordings(pcm, spans, origins, positions=None):
     """Measure around selected samples in their real recording context."""
     starts = np.r_[0, np.cumsum(spans[:, 1], dtype=np.int64)]
-    positions = np.minimum(frame_positions(starts[-1]), starts[-1] - 1e-4)
+    if positions is None:
+        positions = frame_positions(starts[-1])
+    positions = np.clip(positions, 0, starts[-1] - 1e-4)
     owner = np.searchsorted(starts[1:], positions, side="right")
     native = origins[owner] + positions - starts[owner]
     grid = native / SOURCE_HOP

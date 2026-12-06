@@ -24,6 +24,7 @@ from .projects import (DEFAULT_MODEL, MAXIMUM_PROFILE, METHODS, QUALITY, Project
                        check_id, entries, file_label, new_id, prepared_wavs, refresh_nvda, run_engine,
                        variant_args)
 from .transcribe import LANGUAGES, MODEL_ID, read_json, write_json
+from .vocoder import PHRASE_MODEL_VERSION
 
 PAGES = ROOT / "web"
 CHUNK = 8 * 1024**2
@@ -163,6 +164,7 @@ def interface():
 @app.get("/api/session")
 def session():
     return {"app": "Festival Voice Builder", "token": TOKEN, "methods": METHODS,
+            "neuralAcousticModel": PHRASE_MODEL_VERSION,
             "legacyQualityLabels": {key: label for key, label in QUALITY.items() if key != MAXIMUM_PROFILE},
             "languages": LANGUAGES, "model": MODEL_ID, "asrAvailable": (DEFAULT_MODEL / "model.safetensors").is_file(),
             "free": shutil.disk_usage(DATA).free, "uploadChunk": CHUNK}

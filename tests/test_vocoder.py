@@ -11,6 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "engine"))
 from conditioning import Conditioning
 from fvoice.acoustic import SOURCE_HOP, frame_positions, recording_mel, selected_recordings
 from fvoice.coarticulation import Coarticulation, interpolate, reconstruct
+from fvoice.phrase_model import PhraseModel, adjust_lengths, reconstruct as reconstruct_phrase
 from fvoice.vocoder import DOWN, HOP, UP, condition
 
 
@@ -65,6 +66,39 @@ class VocoderConditioningTests(unittest.TestCase):
         whole = reconstruct(model, mel, units, [0], block=length)
         blocks = reconstruct(model, mel, units, [0], block=121)
         np.testing.assert_allclose(whole, blocks, atol=6e-6, rtol=0)
+
+    def test_phrase_timing_keeps_pause_and_total_samples(self):
+        units = np.asarray([[1200, 1, 0, 0, 1, 0, 0, 155],
+                            [1700, 1, 1, 0, 0, 1, 1, 150],
+                            [1100, 0, 0, 0, 0, 0, 0, 0],
+                            [1, 2, 0, 1, 1, 0, 0, 160]])
+        planned = adjust_lengths(units, np.asarray([.7, -.7, .8, -.9]))
+        self.assertEqual(int(planned[:, 0].sum()), int(units[:, 0].sum()))
+        np.testing.assert_array_equal(planned[:, 1:], units[:, 1:])
+        np.testing.assert_array_equal(planned[2:], units[2:])
+        self.assertGreater(planned[0, 0], units[0, 0])
+        self.assertGreater(int(planned[:, 0].min()), 0)
+
+    def test_whole_phrase_model_uses_selected_recording_and_keeps_inter_phrase_pause(self):
+        torch.set_num_threads(1)
+        torch.manual_seed(42)
+        model = PhraseModel(3).eval()
+        recording = (.35 * np.cos(np.arange(4000) * 2 * np.pi * 180 / 22050)).astype(np.float32)
+        path = Conditioning(None, {}, [])
+        path.add_span(recording, 700, 1400)
+        path.add_pause()
+        path.add_span(recording, 1800, 2600)
+        pause = path.units[0]
+        units = np.asarray([[700, 1, 0, 0, 1, 1, 0, 155], pause, [800, 2, 0, 0, 1, 1, 0, 154]])
+        positions = frame_positions(units[:, 0].sum())
+        arguments = (np.asarray(path.spans), np.asarray(path.origins), units, [0, 2])
+        signal = np.concatenate(path.blocks)
+        restored = reconstruct_phrase(model, signal, *arguments)
+        quieter = reconstruct_phrase(model, signal // 2, *arguments)
+        pause_frames = (positions >= 700) & (positions < 700 + pause[0])
+        self.assertTrue(np.all(np.isfinite(restored)))
+        np.testing.assert_allclose(restored[pause_frames], np.log(1e-7), atol=1e-5)
+        self.assertGreater(float(np.abs(restored[~pause_frames] - quieter[~pause_frames]).max()), 1e-4)
 
 
 if __name__ == "__main__":

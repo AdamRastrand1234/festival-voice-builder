@@ -261,8 +261,9 @@ function renderVariants(data) {
     const state = node("td", (voice.state === "review" ? "Needs listening review" : voice.state) +
       (data.default === key && voice.state === "ready" ? " · Default" : "") +
       (voice.installed && voice.state === "ready" ? " · NVDA" : ""));
-    if (voice.method === "neural" && ["ready", "review"].includes(voice.state) && !voice.metrics?.acoustic_model) {
-      state.append(node("p", "Rebuild to train the new coarticulation model."));
+    if (voice.method === "neural" && ["ready", "review"].includes(voice.state) &&
+        voice.metrics?.acoustic_model !== sessionState.neuralAcousticModel) {
+      state.append(node("p", "Rebuild to train the current phrase model from your recordings."));
     }
     const actions = node("td");
     if (voice.state === "ready") {
