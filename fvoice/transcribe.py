@@ -2,7 +2,7 @@
 
 import argparse
 from importlib.resources import files
-from itertools import chain, islice
+from itertools import chain, islice, pairwise
 import json
 import os
 import re
@@ -10,6 +10,9 @@ import sys
 import tempfile
 import time
 from pathlib import Path
+
+from .normalization import normalize_clip
+from .symbols import SYMBOLS
 
 MODEL_ID = "nvidia/parakeet-tdt-0.6b-v3"
 MODEL_REVISION = "541d1f99c6b0c3cd0b11a95167540bb8edefd82b"
@@ -78,18 +81,75 @@ class Parakeet:
         free, _ = self.torch.cuda.mem_get_info()
         return max(1, min(32, (free - 768 * 1024**2) // (224 * 1024**2)))
 
-    def decode(self, chunks):
+    def decode(self, chunks, *, literal=False):
         from scipy.signal import resample_poly
 
         arrays = [resample_poly(audio, 320, 441) for audio in chunks]
         inputs = self.processor(arrays, sampling_rate=ASR_RATE, padding=True,
                                 return_tensors="pt").to(self.device, dtype=self.dtype)
+        options = {}
+        if literal:
+            # Only for short punctuation checks. TDT appends duration scores
+            # after the vocabulary, which must never become decoder token IDs.
+            vocab = self.processor.tokenizer.get_vocab()
+            size = self.model.config.vocab_size
+            durations = range(size, size + len(self.model.config.durations))
+            options = {"suppress_tokens": [vocab[s] for s in ",.?!:"] + list(durations),
+                       "max_new_tokens": 64}
         with self.torch.inference_mode():
-            output = self.model.generate(**inputs, return_dict_in_generate=True)
+            output = self.model.generate(**inputs, return_dict_in_generate=True, **options)
         texts, timestamps = self.processor.decode(
             output.sequences.cpu(), durations=output.durations.cpu(), skip_special_tokens=True
         )
         return list(zip(texts, timestamps, strict=True))
+
+
+def check_spoken_marks(words, audio, offset, model):
+    """Recheck active audio hidden behind an automatic punctuation mark."""
+    import numpy as np
+
+    # Parakeet assigns punctuation zero duration, even for a dictated word.
+    # Check only gaps with at least 200 ms of sound, never infer a word from
+    # pause length alone. The extra context helps recognize short words.
+    block = RATE // 25
+    context = round(1.2 * RATE)
+    threshold = max(1e-8, float(np.mean(audio ** 2)) * 0.05)
+    for word, following in pairwise(chain(words, [None])):
+        mark = word["text"][-1]
+        if mark not in ",.?!:;" or word["tokens"][-1]["text"].strip() != mark:
+            continue
+        start = round((word["end"] - offset) * RATE)
+        end = round((following["start"] - offset) * RATE) if following else len(audio)
+        end = min(end, start + context)
+        blocks = (end - start) // block
+        if blocks < 5:
+            continue
+        signal = audio[start:start + blocks * block].reshape(blocks, block)
+        if np.count_nonzero(np.mean(signal ** 2, axis=1) > threshold) < 5:
+            continue
+        first = max(0, start - context)
+        _, tokens = model.decode([audio[first:start + context]], literal=True)[0]
+        overlapping = [token for token in tokens
+                       if start <= first + round((token["start"] + token["end"]) * RATE / 2) < end]
+        # A neighbouring word can move one 80 ms frame into the gap on
+        # the second pass. Allow that boundary shift, never a partial word.
+        names = {normalized_word(forms[mark]) for forms in SYMBOLS.values()}
+        for count in range(len(overlapping), 0, -1):
+            if count < len(overlapping):
+                following_token = overlapping[count]
+                if first + round(following_token["start"] * RATE) < end - round(0.08 * RATE):
+                    break
+                if not following_token["token"][:1].isspace():
+                    continue
+            heard = normalized_word("".join(token["token"] for token in overlapping[:count]))
+            if heard not in names:
+                continue
+            # The language may still be set to auto. Keep the original result
+            # and accept this alternative only after language identification.
+            word["spoken_mark"] = heard
+            heard_end = first + round(overlapping[count - 1]["end"] * RATE)
+            word["spoken_end"] = round(offset + min(end, heard_end) / RATE, 6)
+            break
 
 
 def words_from_tokens(tokens):
@@ -173,12 +233,13 @@ def transcribe(source, output, model, batch, limit=None, report=progress, cancel
                 if model.device == "cuda":
                     model.torch.cuda.empty_cache()
                 continue
-            for index, (first, last), (text, raw_times) in zip(indexes, ranges, predictions,
-                                                              strict=True):
+            for index, (first, last), (text, raw_times), chunk in zip(indexes, ranges, predictions,
+                                                                    chunks, strict=True):
                 tokens = absolute_tokens(raw_times, first / RATE, (last - first) / RATE)
                 if text.strip() and not tokens:
                     raise RuntimeError("Parakeet decoded text without usable token timestamps.")
                 words = words_from_tokens(tokens)
+                check_spoken_marks(words, chunk, first / RATE, model)
                 write_json(window_path(output, index),
                            {"index": index, "text": text, "words": words})
                 complete += 1
@@ -191,7 +252,7 @@ def window_path(output, index):
     return output / f"window-{index:07d}.json"
 
 
-def read_words(output):
+def read_words(output, language=None):
     previous = None
     for path in sorted(output.glob("window-*.json")):
         window = read_json(path)
@@ -201,6 +262,11 @@ def read_words(output):
             midpoint = (word["start"] + word["end"]) / 2
             if not lower <= midpoint < upper:
                 continue
+            if language and "spoken_mark" in word:
+                name = SYMBOLS[language][word["text"][-1]]
+                if normalized_word(name) == word["spoken_mark"]:
+                    word["text"] = (word["text"][:-1] + " " + name).strip()
+                    word["end"] = word["spoken_end"]
             if previous:
                 earlier = normalized_word(previous["text"])
                 current = normalized_word(word["text"])
@@ -414,12 +480,17 @@ def prepare_clips(source, output, destination, source_id, language="auto", vad=T
     import soundfile as sf
 
     settings = read_json(output / "asr.json")
-    segments = iter(group_words(read_words(output)))
-    opening = list(islice(segments, 40))
-    if not opening:
+    actual_language = language
+    if language == "auto":
+        opening = list(islice(group_words(read_words(output)), 40))
+        if not opening:
+            raise ValueError("The recognizer found no speech with valid timestamps.")
+        actual_language = identify_language(opening)
+    segments = group_words(read_words(output, actual_language))
+    first_segment = next(segments, None)
+    if not first_segment:
         raise ValueError("The recognizer found no speech with valid timestamps.")
-    actual_language = identify_language(opening) if language == "auto" else language
-    segments = iter(chain(opening, segments))
+    segments = chain([first_segment], segments)
     wav_dir = destination / "wavs"
     wav_dir.mkdir(parents=True, exist_ok=True)
     detector = None
@@ -455,10 +526,9 @@ def prepare_clips(source, output, destination, source_id, language="auto", vad=T
                     continue
                 sf.write(str(temporary), samples, RATE, format="WAV", subtype="PCM_16")
             os.replace(temporary, wave_path)
-            manifest.write(json.dumps({"id": clip_id, "text": " ".join(w["text"] for w in words),
-                                       "source": source_id, "start_sample": start_sample,
-                                       "end_sample": end_sample, "words": words,
-                                       "language": actual_language}, ensure_ascii=False) + "\n")
+            clip = normalize_clip({"id": clip_id, "source": source_id, "start_sample": start_sample,
+                                   "end_sample": end_sample, "words": words}, actual_language)
+            manifest.write(json.dumps(clip, ensure_ascii=False) + "\n")
             clip_count += 1
             if clip_count % 25 == 0:
                 manifest.flush()

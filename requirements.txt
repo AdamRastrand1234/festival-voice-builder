@@ -4,6 +4,7 @@ numpy==2.2.6
 scipy==1.16.1
 soundfile==0.13.1
 langid==1.1.6
+num2words2==1.0.21
 silero-vad==6.2.0
 transformers==5.26.0
 huggingface-hub==2.5.0

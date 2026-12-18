@@ -14,6 +14,7 @@ from uuid import uuid4
 from .jobs import JobInterrupted, now
 from .media import (ENGINE, FORMATS, RUNTIME, audio_conversion, engine_command, export_ljspeech, import_ljspeech,
                     linux_path, load_output_folder, store_output_folder)
+from .normalization import normalize_clip, normalize_transcript
 from .processes import JobProcess, run_progress
 from .transcribe import LANGUAGES, MODEL_REVISION, RATE, identify_language, read_json, write_json
 
@@ -382,7 +383,8 @@ class Projects:
         language = project["language"] if project["language"] != "auto" else languages.most_common(1)[0][0]
         if len(languages) > 1 and project["language"] == "auto":
             raise ValueError("The sources have different detected languages. Choose a language explicitly or use separate voices.")
-        record_entries(directory / "clips.jsonl", (dict(row, language=language)
+        # Imported datasets and resumed preparations can contain unexpanded labels.
+        record_entries(directory / "clips.jsonl", (normalize_clip(row, language)
                        for manifest in manifests for row in entries(manifest)))
         project["prepared"] = {"directory": str(directory), "language": language,
                                "clips": sum(languages.values()), "asr": asr_settings,
@@ -426,6 +428,8 @@ class Projects:
             original = {row["id"]: row["text"] for row in entries(original_manifest) if row["id"] in corrections}
             if corrections.keys() != original.keys():
                 raise ValueError("One of the clips is not in this project's transcript.")
+            corrections = {clip: normalize_transcript(text, prepared["language"])
+                           for clip, text in corrections.items()}
             corrections = {clip: text for clip, text in corrections.items() if text != original[clip]}
             if not corrections:
                 return current

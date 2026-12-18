@@ -13,6 +13,16 @@ That is the idea behind Festival Voice Builder. Upload an audio file, choose **B
 
 The app is intended for Windows 11 and Windows 10 version 2004 or later, on x64. Installation was tested on Windows 11. Allow at least 15 GB of free space for installation and more for larger voice projects.
 
+## Spoken numbers and punctuation
+
+New transcripts spell out numbers, percentages and mathematical symbols in the selected or detected language. For example, Swedish `25%` becomes “tjugofem procent” and `2 + 3 = 5` becomes “två plus tre lika med fem”. If a recording contains mostly numbers, choose its language in **Preparation settings** before preparing it.
+
+Ordinary punctuation stays in place. If Parakeet writes a punctuation mark where the recording contains speech, the app checks that short passage again for the spoken name of the mark. You can correct missed words in **Review Transcript**.
+
+Training, transcript exports and LJSpeech exports use the same text. In a timed export, several spoken words can share a single original time span. Token timestamps retain the recognizer’s original text.
+
+If you are updating an older installation, run `install.bat` once to install the number converter. Existing prepared transcripts stay unchanged. Newly imported labels and saved corrections also expand numbers and symbols.
+
 ## Voice variants and NVDA
 
 You can train variants of the same voice project with CLUNITS, Multisyn, Hybrid Unit Selection, Standard ClusterGen, Random Forest ClusterGen, and HMM/HTS. Each method trains one variant at Maximum Quality. Compare variants using the same text to hear how the methods sound with your recording.

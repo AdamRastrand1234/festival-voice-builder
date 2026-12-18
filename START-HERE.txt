@@ -14,6 +14,8 @@ Choose New Voice and name your project. Add one or more audio or video files, or
 
 Use Prepare Transcript to prepare the text before training. In Review Transcript, edit as many clips as you need and select Save All once. Corrections can span several pages of clips. You can export the transcript with or without timestamps. Enter an existing absolute path in Choose Output Folder or select Browse. Preparation Settings includes voice activity detection (VAD), language selection, and a choice of CUDA or CPU.
 
+Numbers, percentages and math symbols are written as words in the selected or detected language. Choose the language yourself if the recording is mostly numbers. Spoken punctuation such as the word “comma” stays in words. Ordinary sentence punctuation stays in place. Listen to the clips in Review Transcript to check any ambiguous passages.
+
 Type & Talk generates WAV samples from the selected variants. In Manage Variants, you can set a default variant, rebuild a variant, or enable it in NVDA. If a variant shows Needs listening review, you can compare it in Type & Talk. Listen to the verification sample before marking it as ready. Delete Voice next to the voice list removes the entire project and all its variants after confirmation.
 
 Audio Units is collapsed by default in Voice Settings. Export All Audio Units saves recorded units for each ready variant that provides them, in separate folders by method and profile.

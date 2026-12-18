@@ -28,6 +28,10 @@ Silero VAD
 Silero team, MIT.
 https://github.com/snakers4/silero-vad
 
+num2words2
+Gladia and num2words contributors, LGPL-2.1-only. The Python package spells out numbers locally.
+https://github.com/gladiaio/num2words2
+
 Local runtimes and Python packages
 The installer uses Canonical's verified Ubuntu 24.04 minimal cloud image and signed Ubuntu package archives, the publisher's checked uv release, and the package indexes configured in install.ps1. Each installed distribution retains its license and metadata. Exact direct Python dependencies are listed in requirements.txt.
 https://cloud-images.ubuntu.com/minimal/releases/noble/release/

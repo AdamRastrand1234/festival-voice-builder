@@ -25,6 +25,7 @@ RUNTIME_FILES = (
     "python-packages/fastapi/__init__.py", "python-packages/uvicorn/__init__.py",
     "python-packages/numpy/__init__.py", "python-packages/scipy/__init__.py",
     "python-packages/soundfile.py", "python-packages/langid/__init__.py",
+    "python-packages/num2words2/__init__.py", "python-packages/num2words2/_rust.pyd",
     "python-packages/silero_vad/data/silero_vad.jit", "python-packages/huggingface_hub/__init__.py",
     "python-packages/tokenizers/__init__.py", "python-packages/torchaudio/__init__.py",
     "python-packages/safetensors/__init__.py",
