@@ -393,15 +393,31 @@ def cluster_worker_count(heap):
 def parallel_cluster_pauses(work, workers):
     threads = min(6, max(1, len(os.sched_getaffinity(0)) // workers))
     script = work / "bin/fvb-wagon"
-    script.write_text(f"""#!/bin/sh
-for arg in "$@"; do
-    case "$arg" in
-        */pau_5.mcep|*/pau_5_f0.feats|*/pau_5.feats)
-            exec "$ESTDIR/bin/wagon" -omp_nthreads {threads} "$@"
-            ;;
-    esac
-done
-exec "$ESTDIR/bin/wagon" "$@"
+    script.write_text(f"""#!/usr/bin/python3
+import os
+from itertools import islice
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+wagon = os.path.join(os.environ["ESTDIR"], "bin/wagon")
+arguments = sys.argv[1:]
+pause = any(Path(argument).name in {{"pau_5.mcep", "pau_5_f0.feats", "pau_5.feats"}}
+            for argument in arguments)
+if pause:
+    arguments = ["-omp_nthreads", "{threads}", *arguments]
+if (pause and "-track" in arguments and "-test" in arguments
+        and "-stepwise" not in arguments and "-dlist" not in arguments):
+    # Native CART uses this set only for its post-training score. The full
+    # pause dataset and spectral vectors are still passed to the trainer.
+    test = arguments.index("-test") + 1
+    with open(arguments[test], "rb") as source, tempfile.NamedTemporaryFile() as report:
+        report.writelines(islice(source, 64))
+        report.flush()
+        arguments[test] = report.name
+        sys.exit(subprocess.run([wagon, *arguments]).returncode)
+os.execv(wagon, [wagon, *arguments])
 """, encoding="ascii")
     script.chmod(0o755)
     builder = work / "festvox/clustergen_build.scm"

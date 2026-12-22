@@ -37,7 +37,7 @@ All training methods share phone timings from Montreal Forced Aligner (MFA). In 
 
 The WORLD variants share acoustic analysis. Clips with identical audio, phone timing, and frame selection reuse one analysis while keeping every clip's observations for model fitting.
 
-Existing ClusterGen and HMM/HTS variants are available for playback. The Linux engine's `train --legacy-vocoder` flag can also build those original vocoders for comparison using the same MFA timing as the WORLD variants. ClusterGen uses Wagon's parallel split scoring for its pause trees, with the original training frames and model settings.
+Existing ClusterGen and HMM/HTS variants are available for playback. The Linux engine's `train --legacy-vocoder` flag can also build those original vocoders for comparison using the same MFA timing as the WORLD variants. ClusterGen uses Wagon's parallel split scoring and a shorter diagnostic report for pause spectra. It fits the models on the full training frames with their original settings.
 
 Use **Voice Settings → Manage Variants** to enable completed variants for **Festival Speech Synthesizer** in NVDA. In NVDA, **Voice** selects the project and **Variant** selects the trained model by method. Models trained with earlier quality settings show their original quality label. **Delete Voice** in the web interface removes the project and all its variants. The [quick-start guide](START-HERE.txt) explains how to install the add-on in the portable copy of NVDA.
 
