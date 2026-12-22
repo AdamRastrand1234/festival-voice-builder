@@ -1,6 +1,7 @@
 """Fit Festival phone-context models to acoustic features resynthesized by WORLD."""
 
 from concurrent.futures import ProcessPoolExecutor
+import hashlib
 import math
 import os
 from pathlib import Path
@@ -81,7 +82,9 @@ def extract_world(aligned, cache):
         samples = sum((wavs / f"{clip}.wav").stat().st_size // 2 for clip in clips)
         stride = max(2, math.ceil(samples / (RATE * FRAME_SECONDS * MAX_TRAINING_FRAMES)))
         parts = [[] for _ in range(5)]
-        workers = min(6, len(os.sched_getaffinity(0)))
+        workers = min(8, len(os.sched_getaffinity(0)))
+        analyzed = {}
+        reused = 0
         with ProcessPoolExecutor(max_workers=workers) as pool:
             for start in range(0, len(clips), 300):
                 group = clips[start:start + 300]
@@ -95,12 +98,34 @@ def extract_world(aligned, cache):
                     inputs.append((wavs / f"{clip}.wav", labels, index, stride, number % stride))
                 script.write_text("\n".join(forms) + "\n", encoding="ascii")
                 tool(aligned, f"WORLD phone contexts {start // 300 + 1}", "festival", "-b", script)
-                for offset, result in enumerate(pool.map(extract_clip, inputs, chunksize=4), 1):
-                    for column, values in zip(parts, result, strict=True):
-                        column.append(values)
-                    if offset % 25 == 0 or offset == len(group):
+                jobs = {}
+                order = []
+                for args in inputs:
+                    wav, labels, _, _, offset = args
+                    with wav.open("rb") as audio:
+                        signal = hashlib.file_digest(audio, "sha256").digest()
+                    timings = hashlib.sha256(labels.read_bytes()).digest()
+                    signature = signal, timings, offset
+                    order.append(signature)
+                    if signature not in analyzed and signature not in jobs:
+                        jobs[signature] = args
+                # Dispatch the long clips first, then assemble the results in
+                # corpus order so the training examples and model are unchanged.
+                scheduled = sorted(jobs, key=lambda signature: jobs[signature][0].stat().st_size, reverse=True)
+                for offset, (signature, result) in enumerate(zip(
+                    scheduled, pool.map(extract_clip, (jobs[key] for key in scheduled)), strict=True
+                ), 1):
+                    analyzed[signature] = result
+                    if offset % 25 == 0:
                         emit("Analyzing pitch, spectrum and aperiodicity with WORLD",
                              done=start + offset, total=len(clips))
+                for signature in order:
+                    result = analyzed[signature]
+                    for column, values in zip(parts, result, strict=True):
+                        column.append(values)
+                reused += len(group) - len(scheduled)
+                emit("Analyzing pitch, spectrum and aperiodicity with WORLD",
+                     done=start + len(group), total=len(clips), reused=reused)
     staging = cache.with_suffix(".part.npz")
     np.savez(staging, symbols=symbols, **{name: np.concatenate(part) for name, part in zip(
         ("phones", "duration", "frames", "position", "acoustic"), parts, strict=True

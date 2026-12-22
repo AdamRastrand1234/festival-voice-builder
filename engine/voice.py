@@ -390,6 +390,25 @@ def cluster_worker_count(heap):
     return max(1, min(len(os.sched_getaffinity(0)), (available - headroom) // worker_memory))
 
 
+def parallel_cluster_pauses(work, workers):
+    threads = min(6, max(1, len(os.sched_getaffinity(0)) // workers))
+    script = work / "bin/fvb-wagon"
+    script.write_text(f"""#!/bin/sh
+for arg in "$@"; do
+    case "$arg" in
+        */pau_5.mcep|*/pau_5_f0.feats|*/pau_5.feats)
+            exec "$ESTDIR/bin/wagon" -omp_nthreads {threads} "$@"
+            ;;
+    esac
+done
+exec "$ESTDIR/bin/wagon" "$@"
+""", encoding="ascii")
+    script.chmod(0o755)
+    builder = work / "festvox/clustergen_build.scm"
+    if '"$ESTDIR/bin/wagon"' in builder.read_text(encoding="utf-8"):
+        replace(builder, '"$ESTDIR/bin/wagon"', '"./bin/fvb-wagon"')
+
+
 def build_cg(work, aligned, method, profile):
     acoustics = cg_features(aligned)
     spectral, f0, number = CLUSTER_PROFILES[profile]
@@ -426,6 +445,7 @@ def build_cg(work, aligned, method, profile):
             raise RuntimeError("FestVox did not populate the acoustic feature description from the MFA phones.")
         heap = 14000000
         workers = cluster_worker_count(heap)
+        parallel_cluster_pauses(work, workers)
         emit("Fitting ClusterGen with available memory", workers=workers)
         tool(work, "fit-acoustic-trees", "sh", "bin/do_clustergen", "parallel", "cluster", heap=heap, workers=workers)
         if method == "cluster-rf":
@@ -457,6 +477,7 @@ def random_forest_scripts(work, number):
         target = work / "bin" / executable
         source = FESTVOX / "src/clustergen" / executable
         text = source.read_text(encoding="utf-8")
+        text = text.replace("WAGON=$ESTDIR/bin/wagon", "WAGON=./bin/fvb-wagon")
         text = re.sub(r"(?m)^Ntimes=20\s*$", f"# Festival Voice Builder: profile-specific forest size.\nNtimes={number}\n", text)
         rotate_seed = '''   # Festival Voice Builder: keep every per-tree seed positive and nonempty.
    printf '%s\\n' "$(( (SSEED * 73 + 2531) % 9973 + 2 ))" > "$WD/seed"
