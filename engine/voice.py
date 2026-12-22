@@ -2,7 +2,6 @@
 
 import argparse
 from array import array
-from concurrent.futures import ThreadPoolExecutor
 from contextvars import ContextVar
 import fcntl
 import hashlib
@@ -18,17 +17,19 @@ import tempfile
 import time
 import wave
 
-from linguistics import Pronouncer, encode, lexicon, phone_id, phoneset, scheme_string
+from linguistics import WORD, Pronouncer, encode, lexicon, phone_id, phoneset, scheme_string
 
 BASE = Path(os.environ.get("FVB_ENGINE_DATA", "/var/lib/fvb"))
 FESTVOX = Path("/opt/fvb/festvox")
-EHMM = FESTVOX / "src/ehmm/bin/do_ehmm"
 PREFIX = "fvb_custom_recorded"
 RATE = 22050
 VOICE_ID = re.compile(r"[a-z0-9][a-z0-9_-]{0,89}\Z")
 CLUNIT_PROFILES = {"basic": 48, "standard": 30, "high": 20, "maximum": 12}
 CLUSTER_PROFILES = {"basic": (100, 320, 3), "standard": (55, 220, 5),
                     "high": (30, 150, 8), "maximum": (15, 105, 12)}
+UNIT_METHODS = ("clunits", "multisyn", "hybrid")
+WORLD_METHODS = ("world", "world-rf")
+LEGACY_METHODS = ("cluster", "cluster-rf", "hts")
 VERIFY_TEXT = {"sv": "Det är dags att börja. Här kommer en ny mening att lyssna på.",
                "en": "It is time to begin. Here is a new sentence to listen to."}
 ENVIRONMENT = {**os.environ, "ESTDIR": "/opt/fvb/est", "FESTVOXDIR": str(FESTVOX),
@@ -84,10 +85,10 @@ def replace(path, before, after):
     path.write_text(text.replace(before, after), encoding="utf-8")
 
 
-def tool(work, name, *args, data=None, heap=4000000, workers=None):
+def tool(work, name, *args, data=None, heap=4000000, workers=None, environment=None):
     log_dir = work / ".logs"
     log_dir.mkdir(exist_ok=True)
-    environment = {**ENVIRONMENT, "SIODHEAPSIZE": str(heap)}
+    environment = {**ENVIRONMENT, "SIODHEAPSIZE": str(heap), **(environment or {})}
     if workers is not None:
         environment["FESTVOX_NUM_CPUS"] = str(workers)
     output = log_dir / f"{name}.txt"
@@ -136,10 +137,13 @@ def initialize_alignment(work, manifest, wav_directory, language):
     inventory = {}
     entries = {}
     prompts = []
+    dictionary = {}
+    corpus = work / "mfa-corpus"
+    corpus.mkdir(exist_ok=True)
     lookup = Pronouncer(language)
     for item in source_entries(manifest):
         name = item["id"]
-        text, current, phones = encode(item["text"], lookup)
+        text, current, phones = encode(item["text"], lookup, dictionary=dictionary)
         if not current:
             continue
         if name in identifiers:
@@ -151,6 +155,11 @@ def initialize_alignment(work, manifest, wav_directory, language):
             with original.open("rb") as reader, temporary.open("wb") as writer:
                 shutil.copyfileobj(reader, writer, length=256 * 1024)
             temporary.replace(target)
+        corpus_wav = corpus / original.name
+        if not corpus_wav.is_symlink():
+            corpus_wav.symlink_to(target)
+        tokens = [word for word in WORD.findall(text) if word in current]
+        (corpus / (name + ".lab")).write_text(" ".join(tokens) + "\n", encoding="ascii")
         entries.update(current)
         inventory.update({phone: phone_id(phone) for phone in phones})
         prompts.append(f'( {name} {scheme_string(text)} )')
@@ -161,6 +170,9 @@ def initialize_alignment(work, manifest, wav_directory, language):
     if len(files) < 15 or len(inventory) < 15:
         raise ValueError("Training needs at least 15 speech clips and a usable pronunciation inventory.")
     (work / "etc/txt.done.data").write_text("\n".join(prompts) + "\n", encoding="ascii")
+    (work / "mfa.dict").write_text(
+        "".join(f"{word}\t{sounds}\n" for word, sounds in sorted(dictionary.items())), encoding="ascii"
+    )
     (work / f"festvox/{PREFIX}_phoneset.scm").write_text(phoneset(PREFIX, inventory), encoding="ascii")
     (work / f"festvox/{PREFIX}_lexicon.scm").write_text(lexicon(PREFIX), encoding="ascii")
     (work / "festvox/recorded-lexicon.scm").write_text("\n".join(entries.values()) + "\n", encoding="ascii")
@@ -221,125 +233,6 @@ def prompt_batches(work, operation, files, destination, heap):
             emit("Saving Festival utterances", done=offset + len(batch), total=len(files), step=operation)
 
 
-def train_ehmm(work, files):
-    if len(files) <= 1600:
-        tool(work, "EHMM", "sh", EHMM, "bw")
-        return
-    sequences = work / "ehmm/etc/txt.phseq.data.int"
-    selected = set()
-    phones = set()
-    with sequences.open(encoding="ascii") as source:
-        actual = int(next(source))
-        for index, line in enumerate(source):
-            present = set(line.split()[2:])
-            if not present.issubset(phones):
-                selected.add(index)
-                phones.update(present)
-    selected.update((index * actual) // 1600 for index in range(1600))
-    sample = work / "ehmm/etc/alignment-training.int"
-    with sequences.open(encoding="ascii") as source, sample.open("w", encoding="ascii") as target:
-        next(source)
-        target.write(f"{len(selected)}\n")
-        target.writelines(line for index, line in enumerate(source) if index in selected)
-    nproc = subprocess.check_output(["./bin/find_num_available_cpu"], cwd=work, text=True, env=ENVIRONMENT).strip()
-    emit("Fitting the shared phone aligner on a representative, phone-complete subset",
-         training_clips=len(selected), decode_clips=actual)
-    tool(work, "EHMM-large-corpus", EHMM.with_name("ehmm"), "ehmm/etc/ph_list.int",
-         "ehmm/etc/alignment-training.int", "1", "0", "ehmm/binfeat", "scaledft",
-         "ehmm/mod", "0", "0", "0", "30", nproc)
-
-
-def extract_ehmm(work, files):
-    if len(files) <= 1600:
-        tool(work, "acoustic-features-for-alignment", "sh", EHMM, "feats")
-        return
-    with (work / "ehmm/etc/mywavelist").open(encoding="ascii") as names:
-        next(names)
-        identifiers = [line.strip() for line in names if line.strip()]
-    if len(identifiers) != len(files) or not all(VOICE_ID.fullmatch(item) for item in identifiers):
-        raise ValueError("The Festival pronunciation and waveform inventories do not match.")
-    (work / "ehmm/binfeat").mkdir(exist_ok=True)
-    ncpu = int(subprocess.check_output(["./bin/find_num_available_cpu"], cwd=work, text=True, env=ENVIRONMENT).strip())
-    stages = max(1, ncpu)
-    batch_size = stages * 32
-
-    def extract_batch(batch, sequence):
-        def part(slot):
-            part_names = batch[slot::stages]
-            if not part_names:
-                return
-            listing = f"ehmm/etc/waves-{sequence}-{slot}"
-            (work / listing).write_text(f"NoOfFiles: {len(part_names)}\n" + "\n".join(part_names) + "\n",
-                                        encoding="ascii")
-            tool(work, f"feature-extraction-{slot}", EHMM.with_name("FeatureExtraction"),
-                 "ehmm/etc/mysp_settings", listing)
-            for name in part_names:
-                command = [str(EHMM.with_name("ConvertFeatsFileToBinaryFormat")),
-                           f"ehmm/feat/{name}.mfcc", f"ehmm/binfeat/{name}.ft"]
-                result = subprocess.run(command, cwd=work, capture_output=True, env=ENVIRONMENT)
-                if result.returncode:
-                    raise ValueError(f"Could not convert acoustic features for {name}: "
-                                     + (result.stderr or result.stdout).decode(errors="replace")[-600:])
-                for suffix in (".mfcc", ".txt"):
-                    (work / "ehmm/feat" / (name + suffix)).unlink(missing_ok=True)
-
-        with ThreadPoolExecutor(max_workers=stages) as pool:
-            list(pool.map(part, range(stages)))
-        require_files(work, batch, "ehmm/binfeat/%s.ft")
-
-    for offset in range(0, len(identifiers), batch_size):
-        batch = identifiers[offset:offset + batch_size]
-        sequence = offset // batch_size + 1
-        checkpoint(work, f"Preparing alignment batch {sequence}", lambda: extract_batch(batch, sequence))
-        emit("Extracting acoustic features in bounded batches", done=offset + len(batch), total=len(identifiers))
-    tool(work, "scale-acoustic-features", EHMM.with_name("ScaleBinaryFeats"), "ehmm/etc/mywavelist", "4", str(stages))
-    require_files(work, identifiers, "ehmm/binfeat/%s.scaledft")
-    tool(work, "encode-phone-sequences", "perl", EHMM.with_name("seqproc.pl"),
-         "ehmm/etc/txt.phseq.data", "ehmm/etc/ph_list", "2", "2", "13")
-
-
-def align(work, manifest, wav_directory, language):
-    work.mkdir(parents=True, exist_ok=True)
-    checkpoint(work, "Preparing shared Festival pronunciation data",
-               lambda: initialize_alignment(work, manifest, wav_directory, language))
-    files = load_json(work / "source.json")["files"]
-    heap = max(4000000, min(len(files) * 9500, 36000000))
-
-    def prompts():
-        prompt_batches(work, "build_prompts", files, "prompt-utt/%s.utt", heap)
-
-    def label():
-        tool(work, "prepare-labeler", "sh", EHMM, "setup")
-        tool(work, "extract-phone-sequences", "sh", EHMM, "phseq")
-        require_files(work, ["ehmm/etc/txt.phseq.data", "ehmm/etc/ph_list"])
-
-    def extract():
-        extract_ehmm(work, files)
-        require_files(work, ["ehmm/etc/ph_list.int", "ehmm/etc/txt.phseq.data.int"])
-
-    def decode():
-        tool(work, "decode-alignment", "sh", EHMM, "align")
-        tool(work, "standardize-state-labels", "sh", EHMM, "standardize_statenames")
-        require_files(work, files, "lab/%s.lab")
-
-    def utterances():
-        prompt_batches(work, "build_utts", files, "festival/utts/%s.utt", heap)
-
-    def cleanup():
-        for scratch in ("ehmm/feat", "ehmm/binfeat"):
-            directory = work / scratch
-            if directory.is_dir():
-                shutil.rmtree(directory)
-
-    checkpoint(work, "Generating phone and syllable sequences", prompts)
-    checkpoint(work, "Preparing forced alignment", label)
-    checkpoint(work, "Extracting alignment features", extract)
-    checkpoint(work, "Training the EHMM alignment model", lambda: train_ehmm(work, files))
-    checkpoint(work, "Aligning phones to the recorded signal", decode)
-    checkpoint(work, "Saving aligned utterances", utterances)
-    checkpoint(work, "Releasing temporary EHMM feature files", cleanup)
-
-
 def pitch_features(work):
     files = load_json(work / "source.json")["files"]
 
@@ -390,7 +283,7 @@ def cg_features(aligned):
             shutil.copytree(aligned / directory, work / directory, dirs_exist_ok=True)
         for directory in ("f0", "pm_unfilled"):
             (work / directory).mkdir(exist_ok=True)
-        for directory in ("wav", "lab", "pm", "festival/utts", "ehmm"):
+        for directory in ("wav", "lab", "pm", "festival/utts"):
             link(work, aligned, directory)
         script = work / "bin/do_clustergen"
         replace(script, "analysis -nmsg -mcep", "analysis -fftl 1024 -nmsg -mcep")
@@ -451,7 +344,7 @@ def make_model_tree(work, aligned, method, acoustics=None):
     work.mkdir(parents=True, exist_ok=True)
     for directory in ("bin", "etc", "festvox"):
         shutil.copytree((acoustics or aligned) / directory, work / directory, dirs_exist_ok=True)
-    for relative in ("wav", "lab", "prompt-utt", "festival/utts", "ehmm"):
+    for relative in ("wav", "lab", "prompt-utt", "festival/utts"):
         link(work, aligned, relative)
     for relative in ("festival/clunits", "festival/dur"):
         if (aligned / relative).is_dir():
@@ -601,6 +494,9 @@ def synthesize(work, method, profile, text, destination, language, inventory):
     if method == "hts":
         from hts_voice import speak_hts
         return speak_hts(work, profile, text, destination, language, inventory)
+    if method in WORLD_METHODS:
+        from world_voice import speak_world
+        return speak_world(work, text, destination, language, inventory)
     start = time.monotonic()
     voice = voice_settings(work, method, profile)
     lookup = Pronouncer(language)
@@ -672,13 +568,18 @@ def project_address(identifier):
     return BASE / "voices" / identifier
 
 
+def model_alignment(address, work):
+    model = load_json(work / "model.json")
+    return address / ("alignment-mfa" if model.get("aligner") == "mfa" else "alignment")
+
+
 def train(args):
-    # Eight shared alignment checkpoints, method-specific checkpoints,
-    # and final speech validation. Count cached checkpoints when resuming.
-    method_steps = {"clunits": 3, "cluster": 5, "cluster-rf": 5, "multisyn": 5, "hybrid": 4, "hts": 2}
+    method_steps = {"clunits": 3, "multisyn": 5, "hybrid": 4, "world": 3, "world-rf": 3}
+    if args.legacy_vocoder:
+        method_steps = {"cluster": 5, "cluster-rf": 5, "hts": 2}
     if args.method not in method_steps:
-        raise ValueError("This training method is blocked.")
-    training = TrainingProgress(8 + bool(args.alignment) + method_steps[args.method] + 1)
+        raise ValueError("This training method is unavailable for the selected alignment backend.")
+    training = TrainingProgress(5 + bool(args.alignment) + method_steps[args.method] + 1)
     token = TRAINING_PROGRESS.set(training)
     try:
         train_variant(args, training)
@@ -688,10 +589,14 @@ def train(args):
 
 def train_variant(args, training):
     address = project_address(args.voice)
-    aligned = address / "alignment"
+    from mfa_alignment import align_mfa
+
+    aligned = address / "alignment-mfa"
     work = variant_address(address, args.method, args.profile, args.generation)
     work.mkdir(parents=True, exist_ok=True)
-    align(aligned, args.clips, args.wavs, args.language)
+    if (work / "lab").is_symlink() and (work / "lab").resolve().parent != aligned:
+        raise ValueError("Use a new --generation to retrain an existing Festival-aligned voice with MFA.")
+    align_mfa(aligned, args.clips, args.wavs, args.language)
     if args.alignment:
         emit("Saving phone alignment timestamps")
         export_alignment(aligned, args.alignment)
@@ -709,6 +614,9 @@ def train_variant(args, training):
     elif args.method == "hts":
         from hts_voice import build_hts
         build_hts(work, aligned, args.profile)
+    elif args.method in WORLD_METHODS:
+        from world_voice import build_world
+        build_world(work, aligned, args.method)
     source = load_json(aligned / "source.json")
     sentence = args.check_text or VERIFY_TEXT.get(args.language)
     if not sentence:
@@ -719,6 +627,7 @@ def train_variant(args, training):
     if args.proof:
         shutil.copyfile(work / "verified.wav", args.proof)
     record_json(work / "model.json", {"method": args.method, "profile": args.profile,
+                "aligner": "mfa",
                 "language": args.language, "metrics": metrics, "clips": len(source["files"])})
     emit("Trained voice produced a valid WAV", **metrics, clips=len(source["files"]), percent=100)
 
@@ -780,10 +689,12 @@ def command_line():
     for name in ("train", "speak", "units", "remove"):
         command = commands.add_parser(name)
         command.add_argument("voice")
-        command.add_argument("method", choices=("clunits", "multisyn", "hybrid", "cluster", "cluster-rf", "hts"))
+        command.add_argument("method", choices=(*UNIT_METHODS, *WORLD_METHODS, *LEGACY_METHODS))
         command.add_argument("profile", choices=("maximum",) if name == "train" else CLUNIT_PROFILES)
         command.add_argument("--generation")
         if name == "train":
+            command.add_argument("--legacy-vocoder", action="store_true",
+                                 help="Train an original vocoder for comparison, using MFA alignment.")
             command.add_argument("language")
             command.add_argument("clips", type=Path)
             command.add_argument("wavs", type=Path)
@@ -825,14 +736,15 @@ def command_line():
                 shutil.rmtree(work)
         emit("Variant files removed")
         return
-    source = load_json(address / "alignment/source.json")
     if not (work / "model.json").is_file():
         raise ValueError("This voice variant has not passed synthesis validation.")
+    aligned = model_alignment(address, work)
+    source = load_json(aligned / "source.json")
     if args.action == "units":
-        if args.method not in {"clunits", "multisyn", "hybrid"}:
+        if args.method not in UNIT_METHODS:
             raise ValueError("This synthesis method has no recorded audio units.")
         from unit_index import unit_index
-        count = unit_index(work, address / "alignment", args.method, args.output)
+        count = unit_index(work, aligned, args.method, args.output)
         emit("Indexed recorded Festival audio units", count=count)
         return
     result = synthesize(work, args.method, args.profile, args.text.read_text(encoding="utf-8-sig"), args.output,
@@ -841,6 +753,7 @@ def command_line():
 
 
 if __name__ == "__main__":
+    sys.modules["voice"] = sys.modules[__name__]
     try:
         command_line()
     except (ValueError, RuntimeError, OSError) as exc:

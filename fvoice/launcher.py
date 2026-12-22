@@ -31,7 +31,7 @@ RUNTIME_FILES = (
     "python-packages/torch/lib/torch_cpu.dll",
     "python-packages/paramiko/__init__.py", "python-packages/pycdlib/__init__.py",
     "vm/qemu/qemu-system-x86_64.exe", "vm/qemu/qemu-img.exe", "vm/qemu/share/edk2-x86_64-code.fd",
-    "vm/base.img", "vm/base.sha256", "vm/disk.qcow2", "vm/uefi-vars.fd", "vm/seed.iso", "vm/ready",
+    "vm/base.img", "vm/base.sha256", "vm/disk.qcow2", "vm/uefi-vars.fd", "vm/seed.iso", "vm/ready", "vm/speech-v1",
     "vm/control.key", "vm/guest-host.key", "vm/share-host.key",
     "nvda/bin/nvda_noUIAccess.exe", "nvda/bin/library.zip", "nvda/connection.json",
 )
@@ -46,7 +46,7 @@ def check_installation():
     for path in resources:
         try:
             details = path.stat()
-            minimum = 0 if path == RUNTIME / "vm/ready" else 1
+            minimum = 0 if path in {RUNTIME / "vm/ready", RUNTIME / "vm/speech-v1"} else 1
             ready = S_ISREG(details.st_mode) and details.st_size >= minimum
             if path in model_sizes:
                 ready = ready and details.st_size == model_sizes[path]

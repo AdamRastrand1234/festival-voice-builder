@@ -31,7 +31,11 @@ If you are updating an older installation, run `install.bat` once to install the
 
 ## Voice variants and NVDA
 
-You can train variants of the same voice project with CLUNITS, Multisyn, Hybrid Unit Selection, Standard ClusterGen, Random Forest ClusterGen, and HMM/HTS. Each method trains one variant at Maximum Quality. Compare variants using the same text to hear how the methods sound with your recording.
+You can train variants of the same voice project with CLUNITS, Multisyn, Hybrid Unit Selection, WORLD with a decision tree, and WORLD with a random forest. Each method trains one variant at Maximum Quality. The WORLD variants predict pitch, spectral envelope, and aperiodicity separately for waveform synthesis.
+
+All training methods share phone timings from Montreal Forced Aligner (MFA). In each of the 25 supported languages, MFA trains locally on the prepared clips using the same eSpeak NG pronunciations that Festival uses for text input. Clips with usable alignments are reused across variants. Run `stop.bat` before updating an existing installation with `install.bat` to install MFA and WORLD in its Linux guest. Rebuild previously trained unit-selection variants to use MFA timing.
+
+Existing ClusterGen and HMM/HTS variants are available for playback. The Linux engine's `train --legacy-vocoder` flag can also build those original vocoders for comparison using the same MFA timing as the WORLD variants.
 
 Use **Voice Settings → Manage Variants** to enable completed variants for **Festival Speech Synthesizer** in NVDA. In NVDA, **Voice** selects the project and **Variant** selects the trained model by method. Models trained with earlier quality settings show their original quality label. **Delete Voice** in the web interface removes the project and all its variants. The [quick-start guide](START-HERE.txt) explains how to install the add-on in the portable copy of NVDA.
 

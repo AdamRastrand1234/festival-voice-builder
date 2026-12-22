@@ -26,6 +26,7 @@ ROOT = Path(__file__).resolve().parents[1]
 VM = ROOT / ".runtime" / "vm"
 DATA = Path(os.environ.get("FVB_DATA", ROOT / "data")).resolve()
 READY = VM / "ready"
+SPEECH_READY = VM / "speech-v1"
 SHARE_IP = "10.0.2.100"
 SHARE_PORT = 2222
 MOUNT = "/mnt/fvb"
@@ -218,6 +219,7 @@ class Guest:
             network += ",restrict=on"
         command = [
             str(VM / "qemu/qemu-system-x86_64.exe"), "-L", "qemu/share", "-machine", "q35", "-accel", cpu,
+            "-cpu", "Nehalem",
             "-m", str(guest_memory()), "-smp", str(threads), "-display", "none",
             "-monitor", "none", "-serial", "file:boot.log", "-no-reboot",
             "-drive", "if=pflash,unit=0,format=raw,readonly=on,file=qemu/share/edk2-x86_64-code.fd",
@@ -297,17 +299,21 @@ def prepare_disk():
 def provision():
     prepare_disk()
     install = not READY.exists()
-    guest = Guest(online=install)
+    upgrade = not SPEECH_READY.is_file()
+    guest = Guest(online=install or upgrade)
     try:
         if install:
             guest.run("/usr/bin/cloud-init", "status", "--wait", timeout=190, show=True)
+        if install or upgrade:
             with ssh(guest.port) as client, client.open_sftp() as files:
                 files.put(str(ROOT / "engine/provision.sh"), "/tmp/fvb-provision.sh")
-            guest.run("/bin/bash", "/tmp/fvb-provision.sh", "--install-packages", timeout=1800, show=True)
+            option = "--install-packages" if install else "--speech-runtime-only"
+            guest.run("/bin/bash", "/tmp/fvb-provision.sh", option, timeout=3600, show=True)
         guest.run("/usr/bin/rm", "-f", "/tmp/fvb-provision.sh")
         guest.connect_share()
         guest.run("/usr/bin/festival", "--version", show=True)
         READY.touch()
+        SPEECH_READY.touch()
     finally:
         guest.close()
 

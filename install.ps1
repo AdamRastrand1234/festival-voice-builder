@@ -191,8 +191,9 @@ if ($Backend -eq 'cu128') {
 Write-Host 'Verifying the official Klang Pianissimo model'
 Invoke-Checked $Python $ModelArgs
 
-if (-not (Test-Path -LiteralPath (Join-Path $fvbVm 'ready'))) {
-    Write-Host 'Preparing Festival, FestVox, eSpeak NG and FFmpeg in the folder-local guest'
+if (-not (Test-Path -LiteralPath (Join-Path $fvbVm 'ready')) -or
+    -not (Test-Path -LiteralPath (Join-Path $fvbVm 'speech-v1'))) {
+    Write-Host 'Preparing Festival, WORLD and Montreal Forced Aligner in the folder-local guest'
     Invoke-Checked $Python @('-m', 'fvoice.guest', 'prepare')
 }
 

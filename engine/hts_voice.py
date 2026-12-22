@@ -71,7 +71,7 @@ def observations(aligned, profile):
             context = tuple(names[i:i + 3])
             boundaries = state_times[(state_times > start + .0002) & (state_times < end - .0002)]
             if len(boundaries) != STATES - 1:
-                # EHMM sometimes skips a state, especially for silence.
+                # Short phones and silence can have fewer labeled states.
                 boundaries = np.linspace(start, end, STATES + 1)[1:-1]
             edges = np.clip(np.round(np.r_[start, boundaries, end] * RATE / FRAME_PERIOD).astype(int),
                             0, len(coeffs))

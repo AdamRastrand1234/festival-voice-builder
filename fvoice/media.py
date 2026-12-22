@@ -17,6 +17,7 @@ ROOT = Path(__file__).resolve().parents[1]
 RUNTIME = ROOT / ".runtime"
 DATA = Path(os.environ.get("FVB_DATA", ROOT / "data")).resolve()
 ENGINE = ROOT / "engine/voice.py"
+ENGINE_PYTHON = "/opt/fvb/speech-v1/bin/python"
 # Audio-only media demuxing, including large RIFF and RF64 recordings.
 FORMATS = {".wav", ".flac", ".mp3", ".m4a", ".aac", ".ogg", ".opus", ".wma", ".aiff",
            ".mp4", ".mov", ".mkv", ".webm", ".avi", ".m4v"}

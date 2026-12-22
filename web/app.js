@@ -296,8 +296,10 @@ function renderVariants(data) {
           false, () => manage("confirm-listening", key, { confirm: true }))));
       actions.append(listening);
     }
-    actions.append(button(`Rebuild ${labelOf(key)}`, () => openBuild([voice.method])),
-      button(`Remove ${labelOf(key)}`, () => askConfirm("Remove variant", `Remove ${labelOf(key)} from this voice?`,
+    if (!sessionState.methods[voice.method].legacy) {
+      actions.append(button(`Rebuild ${labelOf(key)}`, () => openBuild([voice.method])));
+    }
+    actions.append(button(`Remove ${labelOf(key)}`, () => askConfirm("Remove variant", `Remove ${labelOf(key)} from this voice?`,
         false, () => manage("delete", key, { confirm: true }))));
     row.append(name, state, actions);
     rows.append(row);
@@ -366,6 +368,7 @@ function openBuild(selection = []) {
   sessionState.retrain = selection;
   const controls = [];
   for (const [method, metadata] of Object.entries(sessionState.methods)) {
+    if (metadata.legacy) continue;
     const choice = check(method, metadata.name, selection.includes(method));
     const input = choice.firstChild;
     input.disabled = Boolean(metadata.blocked);

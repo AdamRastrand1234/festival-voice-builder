@@ -40,3 +40,16 @@ class ProjectMethodTests(unittest.TestCase):
             build.assert_called_once_with(self.project, ["hybrid/maximum"], check, report, [], "job")
         with self.assertRaisesRegex(ValueError, "known training method"):
             build_variant_keys(["neural"])
+
+    def test_original_vocoders_stay_playable_after_world_is_added(self):
+        baseline = {"method": "hts", "profile": "maximum", "state": "ready", "installed": True,
+                    "engine_id": "recorded", "language": "sv", "created": "2026-01-01"}
+        project = {**self.project, "variants": {"hts/maximum": baseline}, "default": "hts/maximum"}
+        self.projects.save(project)
+        self.assertEqual(self.projects.get(project["id"])["default"], "hts/maximum")
+        refresh_nvda(self.projects)
+        voices = read_json(self.projects.store.parent / "nvda-voices.json")
+        self.assertIn(project["id"] + "/hts/maximum", voices)
+        with self.assertRaisesRegex(ValueError, "known training method"):
+            build_variant_keys(["hts"])
+        self.assertEqual(build_variant_keys(["world", "world-rf"]), ["world/maximum", "world-rf/maximum"])

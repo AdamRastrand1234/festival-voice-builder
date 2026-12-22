@@ -7,13 +7,46 @@ base=/opt/fvb
 version="$base/festvox-$revision"
 install -d "$base" "$base/est/bin" "$base/festival/bin" /var/lib/fvb
 fresh_install=false
+if [[ ${1:-} == --speech-runtime-only ]]; then
+    runtime_only=true
+    shift
+else
+    runtime_only=false
+fi
 if [[ ${1:-} == --install-packages ]]; then
     shift
     fresh_install=true
     export DEBIAN_FRONTEND=noninteractive
     apt-get update -qq
     apt-get install -y --no-install-recommends festival speech-tools libestools-dev espeak-ng python3 python3-numpy \
-        perl tcsh sox libsox-fmt-all htsengine file make g++ ca-certificates curl tini ffmpeg sshfs
+        perl tcsh sox libsox-fmt-all htsengine file make g++ ca-certificates curl bzip2 tini ffmpeg sshfs
+elif "$runtime_only" && ! command -v bzip2 >/dev/null; then
+    apt-get update -qq
+    apt-get install -y --no-install-recommends bzip2
+fi
+
+speech_runtime="$base/speech-v1"
+if [[ ! -f "$speech_runtime/.ready" ]]; then
+    mamba_version=2.9.0-0
+    mamba_sha=8761c382127e6363bd9e0a2451aa3ef90d071a79133f736e2f759a3bf13040dd
+    if [[ ! -x "$base/bin/micromamba" ]]; then
+        curl --fail --silent --show-error --location --retry 2 \
+            "https://conda.anaconda.org/conda-forge/linux-64/micromamba-$mamba_version.tar.bz2" \
+            -o "$base/micromamba.tar.bz2"
+        printf '%s  %s\n' "$mamba_sha" "$base/micromamba.tar.bz2" | sha256sum --check
+        tar -xjf "$base/micromamba.tar.bz2" -C "$base" bin/micromamba
+        rm -f -- "$base/micromamba.tar.bz2"
+    fi
+    export MAMBA_ROOT_PREFIX="$base/mamba"
+    "$base/bin/micromamba" create --yes --no-rc --override-channels -c conda-forge \
+        -p "$speech_runtime" python=3.12 montreal-forced-aligner=3.3.10 pyworld=0.3.5 scikit-learn=1.7.2 'setuptools<81'
+    "$speech_runtime/bin/python" -c 'import pyworld, sklearn'
+    "$base/bin/micromamba" run -p "$speech_runtime" mfa version
+    touch "$speech_runtime/.ready"
+    "$base/bin/micromamba" clean --yes --all
+fi
+if "$runtime_only"; then
+    exit
 fi
 for tool in ch_wave ch_track pda pitchmark sigfilter sig2fv na_play make_wagon_desc wagon wagon_test ols wfst_build wfst_run; do
     if path=$(command -v "$tool"); then
@@ -32,7 +65,7 @@ if [[ ! -x "$examples/dumpfeats" ]]; then
 fi
 ln -sfn "$examples" "$base/festival/examples"
 
-if [[ ! -x "$version/src/ehmm/bin/ehmm" || ! -x "$version/src/ehmm/bin/edec" ]]; then
+if [[ ! -f "$version/src/clustergen/setup_cg" ]]; then
     archive=${1:-$base/festvox.tar.gz}
     if [[ ! -f "$archive" ]]; then
         curl --fail --silent --show-error --location --retry 2 \
@@ -41,18 +74,6 @@ if [[ ! -x "$version/src/ehmm/bin/ehmm" || ! -x "$version/src/ehmm/bin/edec" ]];
     fi
     printf '%s  %s\n' "$checksum" "$archive" | sha256sum --check
     tar -xzf "$archive" -C "$base"
-    ehmm="$version/src/ehmm"
-    cd "$ehmm/src"
-    mkdir -p ../bin
-    cp -p ../scripts/* ../bin/
-    for tool in FeatureExtraction ConvertFeatsFileToBinaryFormat; do
-        g++ -O3 -std=gnu++11 "$tool.cc" -o "../bin/$tool.part"
-        mv "../bin/$tool.part" "../bin/$tool"
-    done
-    for tool in ScaleBinaryFeats edec ehmm; do
-        g++ -O3 -std=gnu++11 "$tool.cc" threading.cc -pthread -o "../bin/$tool.part"
-        mv "../bin/$tool.part" "../bin/$tool"
-    done
 fi
 ln -sfn "$version" "$base/festvox"
 

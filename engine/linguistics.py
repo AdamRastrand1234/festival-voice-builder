@@ -127,7 +127,7 @@ def scheme_string(text):
     return '"' + text.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
-def encode(text, pronouncer, available=None):
+def encode(text, pronouncer, available=None, *, dictionary=None):
     lexicon = {}
     phones = set()
 
@@ -144,6 +144,10 @@ def encode(text, pronouncer, available=None):
             if not entry:
                 return " "
             lexicon[symbol] = f"(lex.add.entry '({scheme_string(symbol)} nil ({' '.join(entry)})))"
+            if dictionary is not None:
+                dictionary[symbol] = " ".join(
+                    phone_id(phone) for phonemes, _ in syllables for phone in phonemes
+                )
         return symbol
 
     cleaned = unicodedata.normalize("NFC", text).translate(MARKS)

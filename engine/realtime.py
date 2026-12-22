@@ -14,7 +14,8 @@ from uuid import uuid4
 import wave
 
 from linguistics import Pronouncer, encode, scheme_string
-from voice import RATE, check_wave, chunks, load_json, project_address, synthesize, variant_address, voice_settings
+from voice import (RATE, WORLD_METHODS, check_wave, chunks, load_json, model_alignment,
+                   project_address, synthesize, variant_address, voice_settings)
 
 
 class Festival:
@@ -113,13 +114,18 @@ def main(args):
     work = variant_address(address, method, profile, generation[0] if generation else None)
     if not (work / "model.json").is_file():
         raise ValueError("The selected Festival model is unavailable.")
-    source = load_json(address / "alignment/source.json")
+    source = load_json(model_alignment(address, work) / "source.json")
     lookup = Pronouncer(source["language"])
     festival = None
     try:
         if method == "hybrid":
             from hybrid import hybrid_frontend, load_hybrid_voice, speak_hybrid
             loaded = load_hybrid_voice(work)
+            festival = Festival(work, hybrid_frontend(), heap=8000000)
+        elif method in WORLD_METHODS:
+            from hybrid import hybrid_frontend
+            from world_voice import load_world_voice, speak_world
+            loaded = load_world_voice(work)
             festival = Festival(work, hybrid_frontend(), heap=8000000)
         elif method != "hts":
             festival = Festival(work, voice_settings(work, method, profile))
@@ -136,6 +142,9 @@ def main(args):
                     if method == "hybrid":
                         speak_hybrid(work, profile, request["text"], wav, source["language"], source["inventory"],
                                      loaded=loaded, frontend=festival.run, lookup=lookup)
+                    elif method in WORLD_METHODS:
+                        speak_world(work, request["text"], wav, source["language"], source["inventory"],
+                                    loaded=loaded, frontend=festival.run, lookup=lookup)
                     elif festival:
                         speech(festival, work, request["text"], lookup, source["inventory"], wav)
                     else:

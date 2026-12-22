@@ -10,14 +10,14 @@ import subprocess
 from threading import RLock, Thread
 import time
 
-from .media import ROOT, engine_command, linux_path
+from .media import ENGINE_PYTHON, ROOT, engine_command, linux_path
 
 
 class Session:
     def __init__(self, variant):
         self.key = (variant["engine_id"], variant["method"], variant["profile"], variant.get("generation"))
         args = [item for item in self.key if item is not None]
-        command = engine_command("/usr/bin/python3", linux_path(ROOT / "engine/realtime.py"), *args)
+        command = engine_command(ENGINE_PYTHON, linux_path(ROOT / "engine/realtime.py"), *args)
         self.process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                         stderr=subprocess.STDOUT, encoding="utf-8", errors="replace",
                                         creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)

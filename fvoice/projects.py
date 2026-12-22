@@ -12,7 +12,7 @@ from threading import RLock
 from uuid import uuid4
 
 from .jobs import JobInterrupted, now
-from .media import (ENGINE, FORMATS, RUNTIME, audio_conversion, engine_command, export_ljspeech, import_ljspeech,
+from .media import (ENGINE, ENGINE_PYTHON, FORMATS, RUNTIME, audio_conversion, engine_command, export_ljspeech, import_ljspeech,
                     linux_path, load_output_folder, store_output_folder)
 from .normalization import NORMALIZATION_VERSION, normalize_clip, normalize_transcript
 from .processes import JobProcess, run_progress
@@ -26,9 +26,14 @@ METHODS = {
     "clunits": {"name": "CLUNITS / Cluster Unit Selection", "family": "Unit Selection", "units": True},
     "multisyn": {"name": "Multisyn Unit Selection", "family": "Unit Selection", "units": True},
     "hybrid": {"name": "Hybrid Unit Selection", "family": "Unit Selection", "units": True},
-    "cluster": {"name": "Standard ClusterGen", "family": "ClusterGen", "units": False},
-    "cluster-rf": {"name": "Random Forest ClusterGen", "family": "ClusterGen", "units": False},
-    "hts": {"name": "HMM / HTS", "family": "HMM / HTS", "units": False},
+    "world": {"name": "WORLD / Decision Tree", "family": "WORLD", "units": False},
+    "world-rf": {"name": "WORLD / Random Forest", "family": "WORLD", "units": False},
+}
+SYNTHESIS_METHODS = {
+    **METHODS,
+    "cluster": {"name": "Standard ClusterGen", "family": "ClusterGen", "units": False, "legacy": True},
+    "cluster-rf": {"name": "Random Forest ClusterGen", "family": "ClusterGen", "units": False, "legacy": True},
+    "hts": {"name": "HMM / HTS", "family": "HMM / HTS", "units": False, "legacy": True},
 }
 LANGUAGE_CHECKS = {
     "bg": "Сега започваме. Това е ново изречение, което можете да чуете.",
@@ -216,7 +221,7 @@ class Projects:
                     prepared[key] = map_path(prepared[key])
             updated["prepared"] = prepared
         updated["variants"] = {key: {**variant, "proof": map_path(variant["proof"])} if variant.get("proof") else variant
-                               for key, variant in data["variants"].items() if variant["method"] in METHODS}
+                               for key, variant in data["variants"].items() if variant["method"] in SYNTHESIS_METHODS}
         if updated["default"] not in updated["variants"]:
             updated["default"] = None
         updated["presets"] = {name: available for name, keys in data["presets"].items()
@@ -480,15 +485,18 @@ class Projects:
                 label = METHODS[method]["name"]
                 old = project["variants"].get(key)
                 previous = old if old and old["state"] in {"ready", "review"} else None
-                if key not in force and previous and previous["engine_id"] == data["engine_id"]:
+                if (key not in force and previous and previous.get("aligner") == "mfa"
+                        and previous["engine_id"] == data["engine_id"]):
                     (completed if previous["state"] == "ready" else review).append(key)
                     variant_report(f"Reusing {label}", percent=100, variant=key)
                     continue
                 variant_report(f"Training {label}", variant=key)
                 variant = {"state": "running", "engine_id": data["engine_id"], "method": method, "profile": quality,
-                           "language": data["language"], "installed": bool(old and old.get("installed"))}
+                           "language": data["language"], "aligner": "mfa", "installed": bool(old and old.get("installed"))}
                 if key in force:
                     variant["generation"] = job_id or new_id()
+                elif METHODS[method]["units"]:
+                    variant["generation"] = "mfa"
                 project["variants"][key] = variant
                 self.save(project)
                 generation = variant_args(variant)
@@ -529,6 +537,8 @@ class Projects:
                 except Exception as exc:
                     variant.update(state="failed", detail=str(exc)[-4000:])
                     failures[key] = variant["detail"]
+                    if previous:
+                        project["variants"][key] = previous
                 self.save(project)
                 if key in failures:
                     variant_report(f"{label} failed", variant=key)
@@ -642,7 +652,7 @@ def read_proof(recognizer, proof, reference, check):
 
 def run_engine(*args, check=None, report=None):
     controlled = check is not None
-    command = engine_command("/usr/bin/nice", "-n", "5", "/usr/bin/python3", linux_path(ENGINE), *args,
+    command = engine_command("/usr/bin/nice", "-n", "5", ENGINE_PYTHON, linux_path(ENGINE), *args,
                              stop_on_eof=controlled, check=check)
     return run_progress(command, check, report, stop_on_eof=controlled)
 
@@ -654,7 +664,7 @@ def refresh_nvda(projects):
         for key, variant in project["variants"].items():
             if variant["state"] != "ready" or not variant["installed"]:
                 continue
-            choice = METHODS[variant["method"]]["name"]
+            choice = SYNTHESIS_METHODS[variant["method"]]["name"]
             if variant["profile"] != MAXIMUM_PROFILE:
                 choice = f"{choice} ({QUALITY[variant['profile']]})"
             installed[f"{project['id']}/{key}"] = {
