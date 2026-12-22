@@ -19,7 +19,9 @@ The app is intended for Windows 11 and Windows 10 version 2004 or later, on x64.
 
 New transcripts spell out numbers, percentages and mathematical symbols in the selected or detected language. For example, Swedish `25%` becomes “tjugofem procent” and `2 + 3 = 5` becomes “två plus tre lika med fem”. If a recording contains mostly numbers, choose its language in **Preparation settings** before preparing it.
 
-Ordinary punctuation stays in place. If Pianissimo writes a punctuation mark where the recording contains speech, the app checks that short passage again for the spoken name of the mark. You can correct missed words in **Review Transcript**.
+If Pianissimo writes digits for a stand-alone integer, the app rechecks that audio span and keeps a spoken form it can match to the same value. When a reading cannot be recovered, it spells out the value using the language and context. In Swedish, `år 2002` becomes “år tjugohundratvå” and `år 2022` becomes “år tjugohundratjugotvå” by default. A literal slash is read by name and a slash inside an equation can be read as division.
+
+Ordinary punctuation stays in place. If Pianissimo writes a punctuation mark where the recording contains speech, the app checks that short passage again for the spoken name of the mark. You can correct missed words and preferred readings in **Review Transcript**.
 
 Training, transcript exports and LJSpeech exports use the same text. In a timed export, several spoken words can share a single original time span. Token timestamps retain the recognizer’s original text.
 

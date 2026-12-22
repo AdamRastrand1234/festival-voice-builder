@@ -8,15 +8,17 @@ import unicodedata
 from .symbols import MATH, SINGULAR, SYMBOLS
 
 
+NORMALIZATION_VERSION = 2
+_SYMBOL_VARIANTS = str.maketrans("％＋－＝／＊＜＞！．，：；＃＠＆＄∕⁄", "%+-=/*<>!.,:;#@&$//")
 # A single separator followed by three digits can denote either grouping or a
 # decimal. Use the language for that case, and accept either decimal mark otherwise.
 _GROUP_MARK = {"en": ",", "mt": ",", **dict.fromkeys("da de el es hr it nl pt ro sl".split(), ".")}
 _NUMBER = r"""
-    (?: [1-9]\d{0,2}(?:[ \u00a0\u202f]\d{3}(?!\d))+(?:[.,]\d+)?
+    (?: [1-9]\d{0,2}(?:[ \u00a0\u2009\u202f'’٬]\d{3}(?!\d))+(?:[.,٫]\d+)?
       | [1-9]\d{0,2}(?:,\d{3}(?!\d))+(?:\.\d+)?
       | [1-9]\d{0,2}(?:\.\d{3}(?!\d))+(?:,\d+)?
-      | \d+(?:[.,]\d+)?
-      | (?<![\w.,])[.,]\d+ )
+      | \d+(?:[.,٫]\d+)?
+      | (?<![\w.,٫])[.,٫]\d+ )
 """
 _TOKEN = re.compile(rf"""
     (?P<money>[$€£]\s*)?(?P<number>{_NUMBER})
@@ -25,8 +27,25 @@ _TOKEN = re.compile(rf"""
     | <= | >= | != | == | [=+−×÷<>≠≤≥±%‰&@\#°€$£/*-]
     | (?:(?<=\d)|(?<=\d\s))x(?=\s?\d)
 """, re.VERBOSE | re.IGNORECASE)
-_ALIASES = {"<=": "≤", ">=": "≥", "!=": "≠", "==": "=", "-": "−", "/": "÷",
+_ALIASES = {"<=": "≤", ">=": "≥", "!=": "≠", "==": "=", "-": "−",
             "*": "×", "x": "×", "X": "×"}
+_GROUP_SEPARATORS = str.maketrans("", "", " \u00a0\u2009\u202f'’٬")
+_YEAR_CUES = {
+    "bg": {"година", "годината"}, "hr": {"godine", "godina"}, "cs": {"rok", "roce", "roku"},
+    "da": {"år", "året"}, "nl": {"jaar"}, "en": {"year"}, "et": {"aasta", "aastal"},
+    "fi": {"vuosi", "vuonna", "vuoden"}, "fr": {"an", "année"}, "de": {"jahr", "jahre"},
+    "el": {"έτος", "έτους"}, "hu": {"év", "évben"}, "it": {"anno"},
+    "lv": {"gads", "gadā"}, "lt": {"metai", "metais"}, "mt": {"sena"}, "pl": {"rok", "roku"},
+    "pt": {"ano"}, "ro": {"an", "anul"}, "sk": {"rok", "roku"}, "sl": {"leto", "leta", "letu"},
+    "es": {"año"}, "sv": {"år", "året", "årtalet"}, "ru": {"год", "года"}, "uk": {"рік", "року", "році"},
+}
+_ORAL_INTEGER = re.compile(r"(\d{2,15})([.,?!:;]?)$")
+_NUMBER_WORDS = re.compile(r"[^\W\d_]+(?:[ '’-][^\W\d_]+)*$")
+_ARITHMETIC = r"(?:<=|>=|!=|==|[=<>≠≤≥+−×÷*])"
+_OPERAND = r"\s*[+-−]?\s*\d+(?:[.,٫]\d+)?\s*"
+_SIGNED_OPERAND = re.compile(r"\s*[+-−]\s*\d")
+_EQUATION_RIGHT = re.compile(_OPERAND + _ARITHMETIC)
+_EQUATION_LEFT = re.compile(_ARITHMETIC + _OPERAND + "$")
 
 
 def _maltese(value):
@@ -65,41 +84,96 @@ def _maltese(value):
 
 
 @lru_cache(maxsize=4096)
-def num_word(value, language):
+def num_word(value, language, form="cardinal"):
     # Keep importing fvoice.transcribe inexpensive for the launcher and installer.
     from num2words2 import num2words
 
-    return num2words(value, lang=language)
+    if language == "sk" and 1000 <= value < 10_000:
+        thousands, rest = divmod(value, 1000)
+        prefix = ("", "", "dve", "tri", "štyri", "päť", "šesť", "sedem", "osem", "deväť")[thousands]
+        return prefix + "tisíc" + (num2words(rest, lang="sk").replace(" ", "") if rest else "")
+    return num2words(value, lang=language, to=form)
 
 
 def _digits(digits, language):
     return " ".join(num_word(int(digit), language) for digit in digits)
 
 
-def _number(raw, language):
-    raw = "".join(raw.split())
+def _year_word(value, language):
+    if language == "sv" and 1100 <= value < 2100:
+        century, rest = divmod(value, 100)
+        return num_word(century, language) + "hundra" + (num_word(rest, language) if rest else "")
+    if language == "mt":
+        return _maltese(value)
+    return num_word(value, language, "year")
+
+
+def _number(raw, language, year=False):
+    raw = raw.translate(_GROUP_SEPARATORS)
     if not raw.isascii():
         raw = "".join(str(unicodedata.decimal(c)) if c.isdecimal() else c for c in raw)
-    if "," in raw and "." in raw:
-        raw = raw.replace("," if raw.rfind(".") > raw.rfind(",") else ".", "")
-    for mark in ",.":
-        if raw.count(mark) > 1 or (mark == _GROUP_MARK.get(language) and
-                                   re.fullmatch(r"[1-9]\d{0,2}" + re.escape(mark) + r"\d{3}", raw)):
-            raw = raw.replace(mark, "")
-    whole, _, fraction = raw.replace(",", ".").partition(".")
+    if "٫" in raw:
+        whole, _, fraction = raw.partition("٫")
+    else:
+        if "," in raw and "." in raw:
+            raw = raw.replace("," if raw.rfind(".") > raw.rfind(",") else ".", "")
+        for mark in ",.":
+            if raw.count(mark) > 1 or (mark == _GROUP_MARK.get(language) and
+                                       re.fullmatch(r"[1-9]\d{0,2}" + re.escape(mark) + r"\d{3}", raw)):
+                raw = raw.replace(mark, "")
+        whole, _, fraction = raw.replace(",", ".").partition(".")
     whole = whole or "0"
     # Keep leading zeros and avoid interpreting long identifiers as huge quantities.
     if len(whole) > 15 or (len(whole) > 1 and whole.startswith("0")):
         spoken = _digits(whole, language)
     else:
         try:
-            spoken = _maltese(int(whole)) if language == "mt" else num_word(int(whole), language)
+            value = int(whole)
+            if year and not fraction and len(whole) == 4:
+                spoken = _year_word(value, language)
+            else:
+                spoken = _maltese(value) if language == "mt" else num_word(value, language)
         except OverflowError:
             # The maximum supported cardinal varies by language.
             spoken = _digits(whole, language)
     if fraction:
         spoken += " " + MATH[language]["decimal"] + " " + _digits(fraction, language)
     return spoken, whole if not fraction else None
+
+
+def oral_integer(label):
+    """Return a short ungrouped integer and its trailing punctuation."""
+    return _ORAL_INTEGER.fullmatch(label.translate(_SYMBOL_VARIANTS))
+
+
+def matching_integer_reading(label, candidate, language):
+    """Keep a wording recovered from the audio only if it represents the same integer."""
+    match = oral_integer(label)
+    candidate = unicodedata.normalize("NFC", " ".join(candidate.split()))
+    if not match or not _NUMBER_WORDS.fullmatch(candidate):
+        return None
+    digits, punctuation = match.groups()
+    value = int(digits)
+    alternatives = [_digits(digits, language)]
+    if not digits.startswith("0"):
+        alternatives.append(_number(digits, language)[0])
+        if len(digits) == 4:
+            alternatives.append(_year_word(value, language))
+            century, rest = divmod(value, 100)
+            if language in {"sv", "en"} and 10 <= rest < 100:
+                alternatives.append(f"{num_word(century, language)} {num_word(rest, language)}")
+            elif language == "en" and 0 < rest < 10:
+                alternatives.append(f"{num_word(century, language)} oh {num_word(rest, language)}")
+        if language == "en":
+            alternatives.extend(text.replace(" and ", " ") for text in tuple(alternatives))
+    key = _spoken_key(candidate)
+    if key and any(key == _spoken_key(form) for form in alternatives):
+        return candidate.lower() + (label[-1] if punctuation else "")
+    return None
+
+
+def _spoken_key(text):
+    return "".join(character for character in unicodedata.normalize("NFC", text.casefold()) if character.isalnum())
 
 
 def _symbol(symbol, language, quantity):
@@ -134,6 +208,8 @@ def _symbol(symbol, language, quantity):
 
 
 def _expansions(text, language):
+    text = text.translate(_SYMBOL_VARIANTS)
+    text = re.sub(r"[^\D0-9]", lambda match: str(unicodedata.decimal(match[0])), text)
     quantity = None
     previous_end = 0
     for match in _TOKEN.finditer(text):
@@ -144,7 +220,9 @@ def _expansions(text, language):
         previous_end = end
         raw = match[0]
         if match["number"]:
-            spoken, quantity = _number(match["number"], language)
+            context = re.search(r"[^\W\d_]+\s+$", text[max(0, start - 48):start])
+            year = context is not None and context[0].strip().casefold() in _YEAR_CUES[language]
+            spoken, quantity = _number(match["number"], language, year and not match["money"])
             unit = raw[0] if match["money"] else text[end:].lstrip()[:1]
             if quantity == "1" and unit in {"%", "‰", "°", "€", "$", "£"}:
                 spoken = {"sv": "ett" if unit == "£" else "en", "de": "ein", "it": "un",
@@ -160,16 +238,23 @@ def _expansions(text, language):
         elif match["quoted"]:
             spoken = SYMBOLS[language][raw]
         else:
-            # Do not turn hyphenated words, dialogue dashes or paths into maths.
+            symbol = _ALIASES.get(raw, raw)
             if raw in "-/*":
                 left = text[:start].rstrip()[-1:]
                 right = text[end:].lstrip()[:1]
-                binary = left.isdecimal() and right.isdecimal()
+                binary = left.isdecimal() and (right.isdecimal() or (
+                    raw == "/" and _SIGNED_OPERAND.match(text, end)))
                 negative = raw == "-" and not before.isalnum() and (
-                    after.isdecimal() or (after in {".", ","} and text[end + 1:end + 2].isdecimal()))
-                if not binary and not negative:
+                    after.isdecimal() or (after in {".", ",", "٫"} and text[end + 1:end + 2].isdecimal()))
+                if raw == "/" and binary:
+                    if _EQUATION_RIGHT.match(text, end) or _EQUATION_LEFT.search(text[:start]):
+                        symbol = "÷"
+                elif raw == "/" and (not before or before.isspace() or before in "([{") and (
+                        not after or after.isspace() or after in ")]}.,?!:;"):
+                    pass
+                elif not binary and not negative:
                     continue
-            spoken = _symbol(_ALIASES.get(raw, raw), language, quantity)
+            spoken = _symbol(symbol, language, quantity)
             quantity = None
 
         yield start, end, spoken

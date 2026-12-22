@@ -11,7 +11,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from .normalization import normalize_clip
+from .normalization import NORMALIZATION_VERSION, matching_integer_reading, normalize_clip, oral_integer
 from .pianissimo import ASR_RATE, Pianissimo
 from .progress import report_range
 from .symbols import SYMBOLS
@@ -61,7 +61,7 @@ def check_spoken_marks(words, audio, offset, model):
     threshold = max(1e-8, float(np.mean(audio ** 2)) * 0.05)
     for word, following in pairwise(chain(words, [None])):
         mark = word["text"][-1]
-        if mark not in ",.?!:;" or word["tokens"][-1]["text"].strip() != mark:
+        if mark not in ",.?!:;/" or word["tokens"][-1]["text"].strip() != mark:
             continue
         start = round((word["end"] - offset) * RATE)
         end = round((following["start"] - offset) * RATE) if following else len(audio)
@@ -95,6 +95,41 @@ def check_spoken_marks(words, audio, offset, model):
             heard_end = first + round(overlapping[count - 1]["end"] * RATE)
             word["spoken_end"] = round(offset + min(end, heard_end) / RATE, 6)
             break
+
+
+def check_spoken_integers(words, audio, offset, model):
+    """Recheck a short number span without allowing the decoder to emit digits."""
+    context = round(0.20 * RATE)
+    checks = []
+    for previous, word, following in zip(chain([None], words), words, chain(words[1:], [None])):
+        match = oral_integer(word["text"])
+        if not match:
+            continue
+        # A part of a grouped number must go through the ordinary normalizer.
+        digits = match[1]
+        if (len(digits) == 3 and previous and previous["text"].isdecimal()
+                and len(previous["text"]) <= 3):
+            continue
+        if len(digits) <= 3 and following and (next_number := oral_integer(following["text"])):
+            if len(next_number[1]) == 3:
+                continue
+        start = round((word["start"] - offset) * RATE)
+        end = round((word["end"] - offset) * RATE)
+        if not RATE // 10 <= end - start <= 4 * RATE:
+            continue
+        left = round((previous["end"] - offset) * RATE) if previous else 0
+        right = round((following["start"] - offset) * RATE) if following else len(audio)
+        first = max(0, start - context, min(start, left))
+        last = min(len(audio), end + context, max(end, right))
+        checks.append((word, first, last))
+
+    for index in range(0, len(checks), 4):
+        batch = checks[index:index + 4]
+        predictions = model.decode([audio[first:last] for _, first, last in batch],
+                                   literal=True, spell_numbers=True)
+        for (word, _, _), (text, _) in zip(batch, predictions, strict=True):
+            if text.strip():
+                word["spoken_integer"] = text.strip()
 
 
 def words_from_tokens(tokens):
@@ -148,7 +183,7 @@ def transcribe(source, output, model, batch, limit=None, report=progress, cancel
             frames = min(frames, limit * RATE)
         signature = {**model.settings, "frames": frames, "size": source.stat().st_size,
                      "mtime_ns": source.stat().st_mtime_ns, "window_seconds": WINDOW_SECONDS,
-                     "context_seconds": CONTEXT_SECONDS}
+                     "context_seconds": CONTEXT_SECONDS, "normalization_version": NORMALIZATION_VERSION}
         signature_path = output / "asr.json"
         if signature_path.is_file() and read_json(signature_path) != signature:
             raise ValueError("The source or transcription settings changed. Start a new preparation.")
@@ -177,6 +212,7 @@ def transcribe(source, output, model, batch, limit=None, report=progress, cancel
                     raise RuntimeError("Pianissimo decoded text without usable token timestamps.")
                 words = words_from_tokens(tokens)
                 check_spoken_marks(words, chunk, first / RATE, model)
+                check_spoken_integers(words, chunk, first / RATE, model)
                 write_json(window_path(output, index),
                            {"index": index, "text": text, "words": words})
                 complete += 1
@@ -191,6 +227,7 @@ def window_path(output, index):
 
 def read_words(output, language=None):
     previous = None
+    previous_raw = None
     for path in sorted(output.glob("window-*.json")):
         window = read_json(path)
         lower = window["index"] * WINDOW_SECONDS
@@ -199,6 +236,11 @@ def read_words(output, language=None):
             midpoint = (word["start"] + word["end"]) / 2
             if not lower <= midpoint < upper:
                 continue
+            raw = normalized_word(word["text"])
+            if language and word.get("spoken_integer"):
+                spoken = matching_integer_reading(word["text"], word["spoken_integer"], language)
+                if spoken:
+                    word["text"] = spoken
             if language and "spoken_mark" in word:
                 name = SYMBOLS[language][word["text"][-1]]
                 if normalized_word(name) == word["spoken_mark"]:
@@ -207,12 +249,13 @@ def read_words(output, language=None):
             if previous:
                 earlier = normalized_word(previous["text"])
                 current = normalized_word(word["text"])
-                if earlier == current and word["start"] < previous["end"]:
+                if (previous_raw == raw or earlier == current) and word["start"] < previous["end"]:
                     continue
                 if word["end"] < previous["start"]:
                     continue
                 yield previous
             previous = word
+            previous_raw = raw
     if previous:
         yield previous
 

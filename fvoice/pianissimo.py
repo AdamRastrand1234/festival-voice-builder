@@ -39,9 +39,11 @@ class Pianissimo:
         self.recognizer = adapter.with_timestamps()
         self.backend = adapter.asr
         self.punctuation = [index for index, token in self.backend._vocab.items()
-                            if token.strip() in {",", ".", "?", "!", ":", ";"}]
+                            if token.strip() in {",", ".", "?", "!", ":", ";", "/"}]
+        self.digits = [index for index, token in self.backend._vocab.items()
+                       if any(character.isdecimal() for character in token)]
 
-    def decode(self, chunks, *, literal=False):
+    def decode(self, chunks, *, literal=False, spell_numbers=False):
         import numpy as np
         from scipy.signal import resample_poly
 
@@ -50,15 +52,17 @@ class Pianissimo:
         minimum = ASR_RATE // 10
         arrays = [np.pad(audio, (0, max(0, minimum - len(audio)))) for audio in arrays]
         decode_step = self.backend._decode
+        masked = self.punctuation if literal else []
+        if spell_numbers:
+            masked = [*masked, *self.digits]
 
-        def decode_without_punctuation(*args):
+        def decode_with_mask(*args):
             logits, duration, state = decode_step(*args)
-            logits[self.punctuation] = -np.inf
+            logits[masked] = -np.inf
             return logits, duration, state
 
-        if literal:
-            # Use the same model with punctuation tokens masked for the short recheck.
-            self.backend._decode = decode_without_punctuation
+        if masked:
+            self.backend._decode = decode_with_mask
         try:
             return [
                 (result.text, [{"token": token, "start": start, "end": end}
@@ -67,5 +71,5 @@ class Pianissimo:
                 for result in self.recognizer.recognize(arrays, sample_rate=ASR_RATE, batch_size=len(arrays))
             ]
         finally:
-            if literal:
+            if masked:
                 del self.backend._decode

@@ -14,7 +14,7 @@ from uuid import uuid4
 from .jobs import JobInterrupted, now
 from .media import (ENGINE, FORMATS, RUNTIME, audio_conversion, engine_command, export_ljspeech, import_ljspeech,
                     linux_path, load_output_folder, store_output_folder)
-from .normalization import normalize_clip, normalize_transcript
+from .normalization import NORMALIZATION_VERSION, normalize_clip, normalize_transcript
 from .processes import JobProcess, run_progress
 from .pianissimo import MODEL_DIRECTORY, MODEL_REVISION
 from .progress import report_range
@@ -331,7 +331,8 @@ class Projects:
         sources = [item for item in project["sources"] if item["complete"]]
         if not sources:
             raise ValueError("Upload at least one complete recording or LJSpeech dataset.")
-        directory = path / "prepared" / f"{project['revision']}-{MODEL_REVISION[:8]}"
+        preparation_version = f"{MODEL_REVISION[:8]}-{NORMALIZATION_VERSION}"
+        directory = path / "prepared" / f"{project['revision']}-{preparation_version}"
         directory.mkdir(parents=True, exist_ok=True)
         wavs = directory / "wavs"
         wavs.mkdir(exist_ok=True)
@@ -354,7 +355,7 @@ class Projects:
                 data = path / "recordings" / source_id
                 data.mkdir(parents=True, exist_ok=True)
                 normalized = audio_conversion(original, data / "audio.wav", check, report_range(source_report, 0, 5))
-                asr = data / f"asr-{MODEL_REVISION[:8]}"
+                asr = data / f"asr-{preparation_version}"
                 key = source_id + "-clips"
                 native = directory / key
                 manifest = native / "clips.jsonl"

@@ -6,10 +6,10 @@ import zipfile
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from fvoice.normalization import normalize_transcript, normalize_words
+from fvoice.normalization import matching_integer_reading, normalize_transcript, normalize_words
 from fvoice.projects import Projects, entries, transcript_file
 from fvoice.symbols import SYMBOLS
-from fvoice.transcribe import (LANGUAGES, RATE, check_spoken_marks, prepare_clips, read_json,
+from fvoice.transcribe import (LANGUAGES, RATE, check_spoken_integers, check_spoken_marks, prepare_clips, read_json,
                                read_words, window_path, write_json)
 
 
@@ -74,6 +74,7 @@ class NormalizationTests(unittest.TestCase):
             ("en", "$1,000.20", "one thousand point two zero dollars"),
             ("en", "-.5%", "minus zero point five percent"),
             ("sv", "£1 och 1°", "ett pund och en grad"),
+            ("de", "١٫٢٣٤", "eins Komma zwei drei vier"),
             ("cs", "1% a 2%", "jedno procento a dvě procenta"),
             ("en", "0.125 and 007.", "zero point one two five and zero zero seven."),
             ("sv", "2x3=6, 8/2=4, -5-2=-7.", "två gånger tre lika med sex, åtta delat med två lika med fyra, minus fem minus två lika med minus sju."),
@@ -93,6 +94,42 @@ class NormalizationTests(unittest.TestCase):
         self.assertEqual((result[1]["start"], result[1]["end"]), (words[1]["start"], words[2]["end"]))
         self.assertEqual(result[1]["tokens"], words[1]["tokens"] + words[2]["tokens"])
         self.assertEqual(words[1]["text"], "1")
+
+    def test_year_readings_and_numeric_values(self):
+        examples = [
+            ("sv", "20 hundra två. Två tusen två.", "tjugo hundra två. Två tusen två."),
+            ("sv", "år 2002 och år 2022. Antal 2022.",
+             "år tjugohundratvå och år tjugohundratjugotvå. Antal tvåtusentjugotvå."),
+            ("en", "the year 2002, the year 2022", "the year two thousand and two, the year twenty twenty-two"),
+            ("de", "2002 und 2022", "zweitausendzwei und zweitausendzweiundzwanzig"),
+            ("es", "2002 y 2022", "dos mil dos y dos mil veintidós"),
+            ("sk", "v roku 2002 a v roku 2022", "v roku dvetisícdva a v roku dvetisícdvadsaťdva"),
+        ]
+        for language, written, spoken in examples:
+            with self.subTest(language=language):
+                self.assertEqual(normalize_transcript(written, language), spoken)
+        for language in LANGUAGES:
+            with self.subTest(language=language):
+                first = normalize_transcript("2002", language)
+                second = normalize_transcript("2022", language)
+                self.assertNotEqual(first, second)
+                self.assertEqual(normalize_transcript("２００２ ٢’٠٢٢", language), f"{first} {second}")
+                self.assertIsNone(matching_integer_reading("2022", first, language))
+
+    def test_literal_slashes_and_symbols_in_every_language(self):
+        for language in LANGUAGES:
+            with self.subTest(language=language):
+                slash = SYMBOLS[language]["/"]
+                self.assertEqual(normalize_transcript("A ／ B", language), f"A {slash} B")
+                self.assertIn(f" {slash} ", normalize_transcript("2/3", language))
+                self.assertEqual(normalize_transcript("２／３＝４． ２５％", language),
+                                 normalize_transcript("2÷3=4． 25%", language))
+        self.assertEqual(normalize_transcript("Läs ١٬٠٠٠ och ١٢٫٥％.", "sv"),
+                         "Läs ettusen och tolv komma fem procent.")
+        self.assertEqual(normalize_transcript("https://example.org/a/b, och/eller.", "sv"),
+                         "https://example.org/a/b, och/eller.")
+        self.assertEqual(normalize_transcript("12/-3=-4", "sv"),
+                         "tolv delat med minus tre lika med minus fyra")
 
 
 def timed_words(text):
@@ -135,6 +172,31 @@ class TranscriptIntegrationTests(unittest.TestCase):
                     self.assertEqual(result[0]["tokens"][0]["text"], mark)
                     self.assertEqual(next(read_words(self.root))["text"], "Adam" + mark)
         self.assertEqual(next(read_words(self.root, "sv"))["text"], "Adam;")
+
+    def test_recover_same_number_with_the_words_used_by_the_speaker(self):
+        import numpy as np
+
+        model = Mock()
+        model.decode.return_value = [("tjugo hundra två", []), ("tjugo hundra två", []),
+                                     ("tjugo tjugotvå", [])]
+        words = timed_words("År 2002, år 2022 och 2022.")
+        check_spoken_integers(words, np.ones(RATE, dtype="float32"), 0, model)
+        model.decode.assert_called_once()
+        self.assertEqual(model.decode.call_args.kwargs, {"literal": True, "spell_numbers": True})
+        write_json(window_path(self.root, 0), {"index": 0, "words": words})
+        self.assertEqual([word["text"] for word in read_words(self.root)], "År 2002, år 2022 och 2022.".split())
+        expanded = normalize_words(list(read_words(self.root, "sv")), "sv")
+        self.assertEqual(" ".join(word["text"] for word in expanded),
+                         "År tjugo hundra två, år tjugohundratjugotvå och tjugo tjugotvå.")
+        self.assertEqual(expanded[1]["tokens"], words[1]["tokens"])
+        self.assertEqual(expanded[5]["end"], words[5]["end"])
+
+    def test_grouped_number_is_not_rechecked_one_part_at_a_time(self):
+        import numpy as np
+
+        model = Mock()
+        check_spoken_integers(timed_words("2 022."), np.ones(RATE, dtype="float32"), 0, model)
+        model.decode.assert_not_called()
 
     def test_silence_and_nearby_words_do_not_insert_spoken_punctuation(self):
         import numpy as np
