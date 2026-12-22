@@ -1,4 +1,4 @@
-"""Download and validate the official, unquantized NVIDIA Parakeet checkpoint."""
+"""Download and verify the official Klang Pianissimo ONNX export."""
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor
@@ -8,13 +8,9 @@ import shutil
 import subprocess
 import time
 
-from .transcribe import MODEL_ID, MODEL_REVISION
+from .pianissimo import MODEL_EXPORT, MODEL_FILES, MODEL_REVISION
 
-SIZE = 2508311120
-SHA256 = "3a2026366188c8c68598edbbff92f8d11590a08e0ae2e6775544e7b07d6a5e11"
 BLOCK_SIZE = 32 * 1024**2
-FILES = ("config.json", "generation_config.json", "processor_config.json", "tokenizer.json",
-         "tokenizer_config.json", "README.md")
 
 
 def sha256(path):
@@ -41,33 +37,19 @@ def download(url, destination, expected=None, bounds=None):
                        f"{result.stderr.decode(errors='replace').strip()}")
 
 
-def install(directory, seed=None):
-    directory.mkdir(parents=True, exist_ok=True)
-    temporary_dir = directory / "download"
-    checkpoint = directory / "model.safetensors"
-    address = f"https://huggingface.co/{MODEL_ID}/resolve/{MODEL_REVISION}"
-    for name in FILES:
-        download(f"{address}/{name}", directory / name)
-    if checkpoint.is_file() and checkpoint.stat().st_size == SIZE and sha256(checkpoint) == SHA256:
-        print(f"Verified {MODEL_ID} at {checkpoint}", flush=True)
-        return
-    if shutil.disk_usage(directory).free < SIZE * 2 + 512 * 1024**2:
-        raise RuntimeError("Free at least 5.2 GB to download and verify Parakeet.")
+def download_checkpoint(url, checkpoint, size, digest):
+    temporary_dir = checkpoint.with_suffix(".download")
     temporary_dir.mkdir(exist_ok=True)
-    entries = [(start, min(SIZE, start + BLOCK_SIZE) - 1,
-                temporary_dir / f"{start:012d}.chunk") for start in range(0, SIZE, BLOCK_SIZE)]
-    if seed and seed.is_file():
-        with seed.open("rb") as source:
-            for first, last, name in entries:
-                chunk = source.read(last - first + 1)
-                if len(chunk) != last - first + 1:
-                    break
-                if not name.exists():
-                    name.write_bytes(chunk)
+    entries = [(start, min(size, start + BLOCK_SIZE) - 1,
+                temporary_dir / f"{start:012d}.chunk") for start in range(0, size, BLOCK_SIZE)]
+    remaining = sum(last - first + 1 for first, last, path in entries
+                    if not path.is_file() or path.stat().st_size != last - first + 1)
+    if shutil.disk_usage(checkpoint.parent).free < size + remaining:
+        raise RuntimeError("Free more disk space to download and verify Pianissimo.")
 
     def fetch(entry):
         first, last, name = entry
-        download(f"{address}/model.safetensors?download=true&fvb_range={first}", name,
+        download(f"{url}?download=true&fvb_range={first}", name,
                  last - first + 1, (first, last))
 
     with ThreadPoolExecutor(max_workers=6) as pool:
@@ -79,21 +61,39 @@ def install(directory, seed=None):
         for _, _, path in entries:
             with path.open("rb") as block:
                 shutil.copyfileobj(block, target, 4 * 1024**2)
-    if sha256(assembled) != SHA256:
+    if sha256(assembled) != digest:
         assembled.unlink(missing_ok=True)
         for _, _, path in entries:
             path.unlink(missing_ok=True)
-        raise RuntimeError("The assembled NVIDIA checkpoint failed SHA-256 verification. Run installation again.")
+        raise RuntimeError(f"{checkpoint.name} failed SHA-256 verification. Run installation again.")
     assembled.replace(checkpoint)
     for _, _, path in entries:
         path.unlink()
     temporary_dir.rmdir()
-    print(f"Verified {MODEL_ID} at {checkpoint}", flush=True)
+
+
+def install(directory):
+    directory.mkdir(parents=True, exist_ok=True)
+    address = f"https://huggingface.co/{MODEL_EXPORT}/resolve/{MODEL_REVISION}"
+    for name, (size, digest) in MODEL_FILES.items():
+        target = directory / name
+        if target.is_file() and target.stat().st_size == size and sha256(target) == digest:
+            continue
+        url = f"{address}/{name}"
+        if size > BLOCK_SIZE:
+            download_checkpoint(url, target, size, digest)
+        else:
+            staging = target.with_suffix(target.suffix + ".unverified")
+            download(url, staging, size)
+            if sha256(staging) != digest:
+                staging.unlink(missing_ok=True)
+                raise RuntimeError(f"{name} failed SHA-256 verification. Run installation again.")
+            staging.replace(target)
+    print(f"Verified {MODEL_EXPORT} at {directory}", flush=True)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("destination", type=Path)
-    parser.add_argument("--seed", type=Path, help=argparse.SUPPRESS)
     args = parser.parse_args()
-    install(args.destination, args.seed)
+    install(args.destination)

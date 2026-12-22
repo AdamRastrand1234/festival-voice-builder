@@ -16,7 +16,9 @@ from .media import (ENGINE, FORMATS, RUNTIME, audio_conversion, engine_command, 
                     linux_path, load_output_folder, store_output_folder)
 from .normalization import normalize_clip, normalize_transcript
 from .processes import JobProcess, run_progress
-from .transcribe import LANGUAGES, MODEL_REVISION, RATE, identify_language, read_json, write_json
+from .pianissimo import MODEL_DIRECTORY, MODEL_REVISION
+from .progress import report_range
+from .transcribe import LANGUAGES, RATE, identify_language, read_json, write_json
 
 MAXIMUM_PROFILE = "maximum"
 QUALITY = {"basic": "Fast / Basic", "standard": "Standard", "high": "High Quality", MAXIMUM_PROFILE: "Maximum Quality"}
@@ -56,7 +58,7 @@ LANGUAGE_CHECKS = {
     "uk": "Час починати. Ось нове речення, яке можна послухати.",
 }
 ID = re.compile(r"[a-f0-9]{32}\Z")
-DEFAULT_MODEL = RUNTIME / "parakeet-v3"
+DEFAULT_MODEL = RUNTIME / MODEL_DIRECTORY
 MIN_PROOF_AGREEMENT = 0.65
 
 
@@ -329,7 +331,7 @@ class Projects:
         sources = [item for item in project["sources"] if item["complete"]]
         if not sources:
             raise ValueError("Upload at least one complete recording or LJSpeech dataset.")
-        directory = path / "prepared" / str(project["revision"])
+        directory = path / "prepared" / f"{project['revision']}-{MODEL_REVISION[:8]}"
         directory.mkdir(parents=True, exist_ok=True)
         wavs = directory / "wavs"
         wavs.mkdir(exist_ok=True)
@@ -340,29 +342,34 @@ class Projects:
             check()
             source_id = source["id"]
             original = self.source_file(id_, source)
-            report(f"Preparing source {index} of {len(sources)}", index - 1, len(sources), name=source["name"])
+            start = 96 * (index - 1) / len(sources)
+            end = 96 * index / len(sources)
+            source_report = report_range(report, start, end)
+            source_report(f"Preparing source {index} of {len(sources)}", name=source["name"])
             if source["dataset"]:
                 native = path / "datasets" / source_id
-                manifest = import_ljspeech(original, native, source_id, project["language"], check, report)
+                manifest = import_ljspeech(original, native, source_id, project["language"], check,
+                                           report_range(source_report, 0, 98))
             else:
                 data = path / "recordings" / source_id
                 data.mkdir(parents=True, exist_ok=True)
-                normalized = audio_conversion(original, data / "audio.wav", check, report)
-                asr = data / f"asr-{project['device']}-{MODEL_REVISION[:8]}"
+                normalized = audio_conversion(original, data / "audio.wav", check, report_range(source_report, 0, 5))
+                asr = data / f"asr-{MODEL_REVISION[:8]}"
                 key = source_id + "-clips"
                 native = directory / key
                 manifest = native / "clips.jsonl"
                 try:
                     if not manifest.is_file():
                         command = [sys.executable, "-m", "fvoice.transcribe", normalized, asr, "--model",
-                                   DEFAULT_MODEL, "--device", project["device"], "--clips", native,
+                                   DEFAULT_MODEL, "--clips", native,
                                    "--source-id", source_id, "--language", project["language"]]
                         if not project["vad"]:
                             command.append("--no-vad")
-                        run_progress(command, check, report)
+                        run_progress(command, check, report_range(source_report, 5, 98))
                 finally:
                     if (asr / "asr.json").is_file():
                         asr_settings = read_json(asr / "asr.json")
+            source_report("Collecting prepared clips", percent=98)
             count = 0
             for row in entries(manifest):
                 check()
@@ -380,10 +387,12 @@ class Projects:
                 row_language = identify_language([[{"text": row["text"]}] for row in islice(entries(manifest), 40)])
             languages[row_language] += count
             manifests.append(manifest)
+            source_report("Source prepared", percent=100, clips=count)
         language = project["language"] if project["language"] != "auto" else languages.most_common(1)[0][0]
         if len(languages) > 1 and project["language"] == "auto":
             raise ValueError("The sources have different detected languages. Choose a language explicitly or use separate voices.")
         # Imported datasets and resumed preparations can contain unexpanded labels.
+        report("Saving the prepared transcript", percent=96)
         record_entries(directory / "clips.jsonl", (normalize_clip(row, language)
                        for manifest in manifests for row in entries(manifest)))
         project["prepared"] = {"directory": str(directory), "language": language,
@@ -398,10 +407,11 @@ class Projects:
         prepared = project["prepared"]
         if prepared.get("automatic_transcript_pending"):
             if settings := project["autoExport"]:
-                report("Saving the automatic transcript export")
+                report("Saving the automatic transcript export", percent=99)
                 self.export(project["id"], settings["folder"], "transcript", settings["levels"], check)
             prepared.pop("automatic_transcript_pending")
             self.save(project)
+        report("Transcript ready", percent=100)
         return project
 
     def revise_clips(self, id_, edits, revision=None):
@@ -447,7 +457,9 @@ class Projects:
     def build(self, project, variants, check, report, force=(), job_id=None):
         variants = build_variant_keys(variants)
         force = set(build_variant_keys(force))
-        project = self.prepare(project, check, report)
+        preparation_end = 20 if not project["prepared"] or project["prepared"].get("automatic_transcript_pending") else 0
+        if preparation_end:
+            project = self.prepare(project, check, report_range(report, 0, preparation_end))
         data = project["prepared"]
         directory = Path(data["directory"])
         completed = []
@@ -460,13 +472,17 @@ class Projects:
             for index, key in enumerate(variants, 1):
                 check()
                 method, quality = key.split("/")
+                start = preparation_end + (99 - preparation_end) * (index - 1) / len(variants)
+                end = preparation_end + (99 - preparation_end) * index / len(variants)
+                variant_report = report_range(report, start, end)
+                label = METHODS[method]["name"]
                 old = project["variants"].get(key)
                 previous = old if old and old["state"] in {"ready", "review"} else None
                 if key not in force and previous and previous["engine_id"] == data["engine_id"]:
                     (completed if previous["state"] == "ready" else review).append(key)
+                    variant_report(f"Reusing {label}", percent=100, variant=key)
                     continue
-                label = METHODS[method]["name"]
-                report(f"Training {label}", index - 1, len(variants), variant=key)
+                variant_report(f"Training {label}", variant=key)
                 variant = {"state": "running", "engine_id": data["engine_id"], "method": method, "profile": quality,
                            "language": data["language"], "installed": bool(old and old.get("installed"))}
                 if key in force:
@@ -480,14 +496,15 @@ class Projects:
                     result = run_engine("train", data["engine_id"], method, quality, data["language"],
                                         linux_path(directory / "clips.jsonl"), linux_path(prepared_wavs(data)),
                                         "--proof", linux_path(proof), "--alignment", linux_path(directory / "phones.jsonl"),
-                                        "--check-text", reference, *generation, check=check, report=report)
+                                        "--check-text", reference, *generation, check=check,
+                                        report=report_range(variant_report, 0, 95))
                     if not proof.is_file():
                         raise RuntimeError("The newly trained voice did not pass WAV validation.")
-                    report(f"Checking intelligibility of {label}", variant=key)
+                    variant_report(f"Checking intelligibility of {label}", percent=95, variant=key)
                     try:
                         if recognizer is None:
                             command = [sys.executable, "-m", "fvoice.transcribe", "--proof-session",
-                                       "--model", DEFAULT_MODEL, "--device", project["device"]]
+                                       "--model", DEFAULT_MODEL]
                             recognizer = processes.enter_context(JobProcess(command, input_pipe=True))
                         reading = read_proof(recognizer, proof, reference, check)
                         result["intelligibility"] = reading
@@ -511,6 +528,10 @@ class Projects:
                     variant.update(state="failed", detail=str(exc)[-4000:])
                     failures[key] = variant["detail"]
                 self.save(project)
+                if key in failures:
+                    variant_report(f"{label} failed", variant=key)
+                else:
+                    variant_report(f"{label} finished", percent=100, variant=key)
         if failures and not (completed or review):
             raise RuntimeError("\n".join(f"{key}: {detail}" for key, detail in failures.items()))
         return {"completed": completed, "review": review, "failed": failures}

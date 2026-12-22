@@ -3,6 +3,7 @@
 import argparse
 from array import array
 from concurrent.futures import ThreadPoolExecutor
+from contextvars import ContextVar
 import fcntl
 import hashlib
 import json
@@ -32,9 +33,32 @@ VERIFY_TEXT = {"sv": "Det är dags att börja. Här kommer en ny mening att lyss
                "en": "It is time to begin. Here is a new sentence to listen to."}
 ENVIRONMENT = {**os.environ, "ESTDIR": "/opt/fvb/est", "FESTVOXDIR": str(FESTVOX),
                "PATH": "/opt/fvb/est/bin:/usr/bin:/bin", "LC_ALL": "C.UTF-8"}
+TRAINING_PROGRESS = ContextVar("training_progress", default=None)
+
+
+class TrainingProgress:
+    def __init__(self, total):
+        self.total = total
+        self.completed = 0
+        self.in_checkpoint = False
+        self.fraction = 0
+
+    def percent(self, done, total):
+        if self.in_checkpoint and total and done is not None:
+            # Checkpoints can report several batches. Leave room for saving
+            # and validating the checkpoint before crediting its completion.
+            self.fraction = max(self.fraction, min(0.9, done / total))
+        return 100 * (self.completed + self.fraction) / self.total
+
+    def advance(self):
+        self.completed += 1
+        self.fraction = 0
 
 
 def emit(stage, **fields):
+    training = TRAINING_PROGRESS.get()
+    if training is not None and "percent" not in fields:
+        fields["percent"] = training.percent(fields.get("done"), fields.get("total"))
     print(json.dumps({"stage": stage, **fields}, ensure_ascii=True), flush=True)
 
 
@@ -157,15 +181,25 @@ def initialize_alignment(work, manifest, wav_directory, language):
     return files
 
 
-def checkpoint(work, step, operation):
+def checkpoint(work, step, operation, *, already_done=False):
     path = work / f".done-{step}"
     with path.with_suffix(".lock").open("a") as lock:
         fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
-        if path.exists():
-            return
-        emit(step)
-        operation()
-        path.touch()
+        training = TRAINING_PROGRESS.get()
+        outer = training is not None and not training.in_checkpoint
+        if not (already_done or path.exists()):
+            emit(step)
+            if outer:
+                training.in_checkpoint = True
+            try:
+                operation()
+                path.touch()
+            finally:
+                if outer:
+                    training.in_checkpoint = False
+        if outer:
+            training.advance()
+            emit(step)
 
 
 def prompt_batches(work, operation, files, destination, heap):
@@ -308,14 +342,13 @@ def align(work, manifest, wav_directory, language):
 
 def pitch_features(work):
     files = load_json(work / "source.json")["files"]
-    if (work / ".done-Extracting pitchmarks and unit-selection features").is_file():
-        return
 
     def pitch():
         tool(work, "pitchmarks", "sh", "bin/do_build", "parallel", "do_pm")
         require_files(work, files, "pm/%s.pm")
 
-    checkpoint(work, "Extracting pitchmarks from the recordings", pitch)
+    checkpoint(work, "Extracting pitchmarks from the recordings", pitch,
+               already_done=(work / ".done-Extracting pitchmarks and unit-selection features").is_file())
 
 
 def unit_features(work):
@@ -640,13 +673,29 @@ def project_address(identifier):
 
 
 def train(args):
+    # Eight shared alignment checkpoints, method-specific checkpoints,
+    # and final speech validation. Count cached checkpoints when resuming.
+    method_steps = {"clunits": 3, "cluster": 5, "cluster-rf": 5, "multisyn": 5, "hybrid": 4, "hts": 2}
+    if args.method not in method_steps:
+        raise ValueError("This training method is blocked.")
+    training = TrainingProgress(8 + bool(args.alignment) + method_steps[args.method] + 1)
+    token = TRAINING_PROGRESS.set(training)
+    try:
+        train_variant(args, training)
+    finally:
+        TRAINING_PROGRESS.reset(token)
+
+
+def train_variant(args, training):
     address = project_address(args.voice)
     aligned = address / "alignment"
     work = variant_address(address, args.method, args.profile, args.generation)
     work.mkdir(parents=True, exist_ok=True)
     align(aligned, args.clips, args.wavs, args.language)
     if args.alignment:
+        emit("Saving phone alignment timestamps")
         export_alignment(aligned, args.alignment)
+        training.advance()
     if args.method == "clunits":
         build_clunits(work, aligned, args.profile)
     elif args.method in {"cluster", "cluster-rf"}:
@@ -660,8 +709,6 @@ def train(args):
     elif args.method == "hts":
         from hts_voice import build_hts
         build_hts(work, aligned, args.profile)
-    else:
-        raise ValueError("This training method is blocked.")
     source = load_json(aligned / "source.json")
     sentence = args.check_text or VERIFY_TEXT.get(args.language)
     if not sentence:
@@ -673,7 +720,7 @@ def train(args):
         shutil.copyfile(work / "verified.wav", args.proof)
     record_json(work / "model.json", {"method": args.method, "profile": args.profile,
                 "language": args.language, "metrics": metrics, "clips": len(source["files"])})
-    emit("Trained voice produced a valid WAV", **metrics, clips=len(source["files"]))
+    emit("Trained voice produced a valid WAV", **metrics, clips=len(source["files"]), percent=100)
 
 
 def export_alignment(aligned, destination):

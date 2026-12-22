@@ -148,12 +148,14 @@ class Jobs:
             if state in STOPPING:
                 raise JobInterrupted(state)
 
-    def report(self, id_, stage, done=None, total=None, **extra):
+    def report(self, id_, stage, done=None, total=None, *, percent=None, **extra):
         with self.lock:
             self.check(id_)
             work = self.jobs[id_]
             previous = work.get("stage")
             work.update(stage=stage, done=done, total=total)
+            if percent is not None:
+                work["percent"] = percent
             if extra:
                 work["metrics"] = extra
                 if work["action"] == "build" and "variant" in extra:
@@ -173,6 +175,8 @@ class Jobs:
                 if work["state"] != "queued":
                     continue
                 work.update(state="running", detail="")
+                if work["action"] in {"build", "prepare"}:
+                    work.update(percent=0, done=None, total=None)
                 self._save(work)
             try:
                 result = self.handler(dict(work), lambda: self.check(id_),
@@ -181,6 +185,7 @@ class Jobs:
                 with self.lock:
                     self.check(id_)
                     work.update(state="completed", result=result, ended=now())
+                    work["percent"] = 100
                     self._save(work)
             except JobInterrupted as exc:
                 with self.lock:

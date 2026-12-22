@@ -12,7 +12,7 @@ CREATING A VOICE
 
 Choose New Voice and name your project. Add one or more audio or video files, or an LJSpeech archive. Select Build Voice and choose the training methods you want. Build All Methods selects every method. Each method trains one variant at Maximum Quality. Saved combinations select their methods once each.
 
-Use Prepare Transcript to prepare the text before training. In Review Transcript, edit as many clips as you need and select Save All once. Corrections can span several pages of clips. You can export the transcript with or without timestamps. Enter an existing absolute path in Choose Output Folder or select Browse. Preparation Settings includes voice activity detection (VAD), language selection, and a choice of CUDA or CPU.
+Use Prepare Transcript to prepare the text before training. Prepare Transcript and Build Voice show progress from 0 to 100 percent alongside the current step. In Review Transcript, edit as many clips as you need and select Save All once. Corrections can span several pages of clips. You can export the transcript with or without timestamps. Enter an existing absolute path in Choose Output Folder or select Browse. Preparation Settings includes voice activity detection (VAD) and language selection.
 
 Numbers, percentages and math symbols are written as words in the selected or detected language. Choose the language yourself if the recording is mostly numbers. Spoken punctuation such as the word “comma” stays in words. Ordinary sentence punctuation stays in place. Listen to the clips in Review Transcript to check any ambiguous passages.
 
@@ -28,12 +28,12 @@ The portable copy uses its own profile in the app folder. When you launch it on 
 
 SYSTEM AND STORAGE
 
-The app is intended for Windows 10 version 2004 or later and Windows 11, on x64. It was tested on Windows 11. An Ubuntu environment runs Festival from the app folder and uses Windows hardware acceleration when available. CUDA requires a compatible NVIDIA driver. The same Parakeet model runs in FP32 on CPU and FP16 with CUDA.
+The app is intended for Windows 10 version 2004 or later and Windows 11, on x64. It was tested on Windows 11. An Ubuntu environment runs Festival from the app folder and uses Windows hardware acceleration when available.
 
 Allow at least 15 GB of free space for installation. Larger projects need more. One hour of 22,050 Hz mono PCM16 audio takes about 159 MB. Forty hours take about 6.35 GB for the WAV audio alone. Allow space for the original recordings, clips, analysis files, model variants, and exports. For projects of this size, leave tens of gigabytes free on the app's drive.
 
 Pause and Cancel preserve completed transcription segments, analyses, and models. Closing the last Festival browser tab cancels active web jobs. An interrupted stage may need to run again when you next build the voice.
 
-Speech recognition uses NVIDIA Parakeet TDT 0.6B v3. Festival uses eSpeak NG's pronunciation resources for phonemes. The voice sound comes from the training material and the synthesis method.
+Speech recognition uses Klang Pianissimo's INT8 ONNX model on the CPU for every language setting. Pianissimo was trained for Swedish. Run install.bat after updating to download the model. Festival uses eSpeak NG's pronunciation resources for phonemes. The voice sound comes from the training material and the synthesis method.
 
 HMM / HTS trains an .htsvoice model locally and synthesizes speech with the open-source hts_engine. Cambridge HTK in the web interface links to the university's registration and download pages. Accept Cambridge's license there and download its Linux/Unix archive for HTK 3.4.1. Import and install HTK builds the acoustic tools in the app's Ubuntu environment. Registration takes place directly with Cambridge.

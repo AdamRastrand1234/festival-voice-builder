@@ -36,7 +36,7 @@
         <div class="stack">
           <label for="sources">Choose audio, video or LJSpeech ZIP files</label>
           <input id="sources" type="file" multiple accept="audio/*,video/*,.wav,.flac,.mp3,.mov,.mp4,.mkv,.webm,.zip">
-          <progress id="upload-progress" aria-label="File upload progress" hidden></progress>
+          <progress id="upload-progress" aria-label="File upload progress" max="100" hidden></progress>
           <span id="upload-text"></span>
         </div>
         <ul id="source-list" aria-label="Files in this voice project"></ul>
@@ -44,8 +44,6 @@
           <summary>Preparation settings</summary>
           <div class="form-grid">
             <label for="language">Language</label><select id="language"></select>
-            <label for="device">Transcription device</label>
-            <select id="device"><option value="auto">Auto</option><option value="cuda">NVIDIA CUDA</option><option value="cpu">CPU</option></select>
             <label for="vad">Voice activity detection</label>
             <label class="check"><input type="checkbox" id="vad"> Trim detected silence around spoken clips</label>
           </div>

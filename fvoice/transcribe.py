@@ -1,4 +1,4 @@
-"""NVIDIA Parakeet TDT transcription with bounded audio windows and durable results."""
+"""Pianissimo transcription with bounded audio windows and durable results."""
 
 import argparse
 from importlib.resources import files
@@ -12,12 +12,11 @@ import time
 from pathlib import Path
 
 from .normalization import normalize_clip
+from .pianissimo import ASR_RATE, Pianissimo
+from .progress import report_range
 from .symbols import SYMBOLS
 
-MODEL_ID = "nvidia/parakeet-tdt-0.6b-v3"
-MODEL_REVISION = "541d1f99c6b0c3cd0b11a95167540bb8edefd82b"
 RATE = 22050
-ASR_RATE = 16000
 WINDOW_SECONDS = 20
 CONTEXT_SECONDS = 2
 LANGUAGES = "bg hr cs da nl en et fi fr de el hu it lv lt mt pl pt ro sk sl es sv ru uk".split()
@@ -50,65 +49,11 @@ def progress(stage, done=None, total=None, **details):
                      ensure_ascii=True), flush=True)
 
 
-class Parakeet:
-    def __init__(self, directory, device):
-        import torch
-        from transformers import AutoModelForTDT, AutoProcessor
-
-        if not (directory / "model.safetensors").is_file():
-            raise RuntimeError(f"Install the official checkpoint for {MODEL_ID} first.")
-        if device == "auto":
-            device = "cuda" if torch.cuda.is_available() else "cpu"
-        if device == "cuda" and not torch.cuda.is_available():
-            raise RuntimeError("CUDA was requested but PyTorch cannot use an NVIDIA GPU.")
-        torch.set_num_threads(max(1, (os.cpu_count() or 2) - 1))
-        self.torch = torch
-        self.device = device
-        self.dtype = torch.float16 if device == "cuda" else torch.float32
-        self.processor = AutoProcessor.from_pretrained(directory, local_files_only=True)
-        self.model = AutoModelForTDT.from_pretrained(
-            directory, dtype=self.dtype, local_files_only=True, use_kernels=False
-        ).to(device).eval()
-
-    @property
-    def settings(self):
-        return {"model": MODEL_ID, "model_revision": MODEL_REVISION,
-                "device": self.device, "precision": str(self.dtype).split(".")[-1]}
-
-    def batch_size(self):
-        if self.device == "cpu":
-            return 1
-        free, _ = self.torch.cuda.mem_get_info()
-        return max(1, min(32, (free - 768 * 1024**2) // (224 * 1024**2)))
-
-    def decode(self, chunks, *, literal=False):
-        from scipy.signal import resample_poly
-
-        arrays = [resample_poly(audio, 320, 441) for audio in chunks]
-        inputs = self.processor(arrays, sampling_rate=ASR_RATE, padding=True,
-                                return_tensors="pt").to(self.device, dtype=self.dtype)
-        options = {}
-        if literal:
-            # Only for short punctuation checks. TDT appends duration scores
-            # after the vocabulary, which must never become decoder token IDs.
-            vocab = self.processor.tokenizer.get_vocab()
-            size = self.model.config.vocab_size
-            durations = range(size, size + len(self.model.config.durations))
-            options = {"suppress_tokens": [vocab[s] for s in ",.?!:"] + list(durations),
-                       "max_new_tokens": 64}
-        with self.torch.inference_mode():
-            output = self.model.generate(**inputs, return_dict_in_generate=True, **options)
-        texts, timestamps = self.processor.decode(
-            output.sequences.cpu(), durations=output.durations.cpu(), skip_special_tokens=True
-        )
-        return list(zip(texts, timestamps, strict=True))
-
-
 def check_spoken_marks(words, audio, offset, model):
     """Recheck active audio hidden behind an automatic punctuation mark."""
     import numpy as np
 
-    # Parakeet assigns punctuation zero duration, even for a dictated word.
+    # The recognizer can assign punctuation zero duration, even for a dictated word.
     # Check only gaps with at least 200 ms of sound, never infer a word from
     # pause length alone. The extra context helps recognize short words.
     block = RATE // 25
@@ -184,7 +129,7 @@ def absolute_tokens(raw, offset, duration):
             continue
         written = item.get("token", item.get("text", item.get("word")))
         if not isinstance(written, str):
-            raise ValueError(f"Unsupported Parakeet timestamp text field: {list(item)}")
+            raise ValueError(f"Unsupported recognizer timestamp text field: {list(item)}")
         tokens.append({"text": written, "start": round(start + offset, 6),
                        "end": round(min(end, duration) + offset, 6)})
     return tokens
@@ -213,7 +158,7 @@ def transcribe(source, output, model, batch, limit=None, report=progress, cancel
         count = (frames + stride - 1) // stride
         pending = [index for index in range(count) if not window_path(output, index).is_file()]
         complete = count - len(pending)
-        report("Transcribing with NVIDIA Parakeet", complete, count, **model.settings)
+        report("Transcribing with Pianissimo", complete, count, **model.settings)
         while pending:
             if cancel:
                 cancel()
@@ -224,27 +169,19 @@ def transcribe(source, output, model, batch, limit=None, report=progress, cancel
             for first, last in ranges:
                 audio.seek(first)
                 chunks.append(audio.read(last - first, dtype="float32"))
-            try:
-                predictions = model.decode(chunks)
-            except model.torch.OutOfMemoryError:
-                if batch == 1:
-                    raise
-                batch = max(1, batch // 2)
-                if model.device == "cuda":
-                    model.torch.cuda.empty_cache()
-                continue
+            predictions = model.decode(chunks)
             for index, (first, last), (text, raw_times), chunk in zip(indexes, ranges, predictions,
                                                                     chunks, strict=True):
                 tokens = absolute_tokens(raw_times, first / RATE, (last - first) / RATE)
                 if text.strip() and not tokens:
-                    raise RuntimeError("Parakeet decoded text without usable token timestamps.")
+                    raise RuntimeError("Pianissimo decoded text without usable token timestamps.")
                 words = words_from_tokens(tokens)
                 check_spoken_marks(words, chunk, first / RATE, model)
                 write_json(window_path(output, index),
                            {"index": index, "text": text, "words": words})
                 complete += 1
             del pending[:len(indexes)]
-            report("Transcribing with NVIDIA Parakeet", complete, count,
+            report("Transcribing with Pianissimo", complete, count,
                    elapsed=round(time.monotonic() - began, 2), **model.settings)
 
 
@@ -545,8 +482,7 @@ def main():
     parser.add_argument("source", type=Path, nargs="?")
     parser.add_argument("work", type=Path, nargs="?")
     parser.add_argument("--model", type=Path, required=True)
-    parser.add_argument("--device", choices=("auto", "cpu", "cuda"), default="auto")
-    parser.add_argument("--batch", type=int)
+    parser.add_argument("--batch", type=int, default=1)
     parser.add_argument("--language", choices=["auto", *LANGUAGES], default="auto")
     parser.add_argument("--limit", type=int)
     parser.add_argument("--clips", type=Path)
@@ -556,7 +492,11 @@ def main():
     options = parser.parse_args()
     if not options.proof_session and (options.source is None or options.work is None):
         parser.error("Provide the source and work paths for transcription.")
-    model = Parakeet(options.model, options.device)
+    if options.batch < 1:
+        parser.error("--batch must be a positive number.")
+    if not options.proof_session:
+        progress("Loading Pianissimo", percent=0)
+    model = Pianissimo(options.model)
     if options.proof_session:
         for line in sys.stdin:
             path, reference = json.loads(line)
@@ -566,12 +506,14 @@ def main():
                 reply = {"proof_error": str(exc)}
             print(json.dumps(reply, ensure_ascii=True), flush=True)
         return
-    batch = (options.batch or model.batch_size()) if model.device == "cuda" else 1
-    transcribe(options.source, options.work, model, batch, options.limit)
+    asr_report = report_range(progress, 0, 90 if options.clips else 100)
+    transcribe(options.source, options.work, model, options.batch, options.limit, report=asr_report)
     del model
     if options.clips:
+        clips_report = report_range(progress, 90, 100)
+        clips_report("Preparing training WAV files")
         prepare_clips(options.source, options.work, options.clips, options.source_id, options.language,
-                      not options.no_vad)
+                      not options.no_vad, report=clips_report)
 
 
 if __name__ == "__main__":

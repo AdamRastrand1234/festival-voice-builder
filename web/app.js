@@ -109,7 +109,6 @@ async function selectVoice(id) {
   $("page-title").textContent = data.name;
   $("rename").value = data.name;
   $("language").value = data.language;
-  $("device").value = data.device;
   $("vad").checked = data.vad;
   $("auto-export").checked = !!data.autoExport;
   $("auto-folder-row").hidden = !data.autoExport;
@@ -126,8 +125,9 @@ function renderProject() {
   $("source-list").replaceChildren(...sourceView);
   const detected = data.prepared?.language;
   const actual = data.prepared?.asr;
-  let model = sessionState.asrAvailable ? sessionState.model : `${sessionState.model} · installation incomplete`;
-  if (actual) model += ` · ${actual.device === "cuda" ? "CUDA" : "CPU"} · ${actual.precision.toUpperCase()}`;
+  let model = sessionState.asrAvailable ? `${sessionState.model} · CPU · INT8` :
+    `${sessionState.model} · installation incomplete`;
+  if (actual) model = `${actual.model || sessionState.model} · ${actual.device === "cuda" ? "CUDA" : "CPU"} · ${actual.precision.toUpperCase()}`;
   if (detected) model += ` · ${languageName(detected)} · ${data.prepared.clips} training clips`;
   $("model-info").textContent = model;
   const active = data.jobs.some((job) => ["queued", "running", "paused", "pausing", "cancelling"].includes(job.state));
@@ -153,10 +153,13 @@ function renderJobs(jobs) {
       const title = { build: "Voice build", prepare: "Transcript preparation", export: "Export", units: "Audio unit export" }[job.action];
       card.append(node("h3", title), node("p", job.state, { className: "state" }));
       if (job.state !== "cancelled") card.append(node("p", job.stage, { id: `stage-${job.id}` }));
-      if (["queued", "running", "pausing", "cancelling"].includes(job.state)) {
-        const progress = node("progress", null, { id: `progress-${job.id}` });
+      if (["queued", "running", "pausing", "cancelling"].includes(job.state) ||
+          (["build", "prepare"].includes(job.action) && job.state !== "cancelled")) {
+        const progress = node("progress", null, { id: `progress-${job.id}`, max: 100 });
         progress.setAttribute("aria-label", title + " progress");
-        card.append(progress);
+        const percentage = node("span", null, { id: `percent-${job.id}` });
+        percentage.setAttribute("aria-hidden", "true");
+        card.append(progress, percentage);
       }
       if (job.detail) card.append(node("p", job.detail, { className: "muted" }));
       if (job.state === "completed" && typeof job.result === "string") card.append(node("p", job.result));
@@ -207,10 +210,19 @@ function renderJobs(jobs) {
   for (const job of jobs) {
     const current = $(`stage-${job.id}`);
     const progress = $(`progress-${job.id}`);
+    const percentage = $(`percent-${job.id}`);
     if (current) current.textContent = job.stage + (job.total ? ` (${job.done || 0} of ${job.total})` : "");
     if (progress) {
-      if (job.total > 0) { progress.max = job.total; progress.value = job.done || 0; }
-      else progress.removeAttribute("value");
+      const percent = job.state === "completed" ? 100 : Number.isFinite(job.percent) ? job.percent :
+        job.total > 0 ? 100 * (job.done || 0) / job.total :
+        ["build", "prepare"].includes(job.action) ? 0 : null;
+      if (percent === null) {
+        progress.removeAttribute("value");
+        percentage.textContent = "";
+      } else {
+        progress.value = Math.min(100, Math.max(0, percent));
+        percentage.textContent = `${Math.floor(progress.value)}%`;
+      }
     }
   }
   if (jobs[0] && ["completed", "failed", "cancelled", "paused"].includes(jobs[0].state)) {
@@ -272,7 +284,7 @@ function renderVariants(data) {
       if (voice.metrics?.intelligibility) {
         const check = voice.metrics.intelligibility;
         listening.append(node("p", `Expected reading “${check.reference}”`),
-          node("p", `Parakeet heard “${check.recognized || "no words"}”`));
+          node("p", `The recognizer heard “${check.recognized || "no words"}”`));
       }
       const audio = node("audio", null, { controls: true, preload: "none", src: `${base()}/proof?variant=${encodeURIComponent(key)}` });
       audio.setAttribute("aria-label", `Verification sample for ${labelOf(key)}`);
@@ -317,13 +329,13 @@ async function uploadFiles() {
       const source = await api(`${projectPath}/sources`, "POST", { name: file.name, length: file.size, fingerprint });
       let offset = (await api(`${projectPath}/sources/${source.id}/offset`)).offset;
       $("upload-progress").hidden = false;
-      $("upload-progress").max = file.size;
+      $("upload-progress").value = 100 * offset / file.size;
       while (offset < file.size) {
         const chunk = file.slice(offset, offset + sessionState.uploadChunk);
         const uploaded = await api(`${projectPath}/sources/${source.id}?offset=${offset}`, "PUT", chunk);
         if (offset === uploaded.offset) throw new Error("The upload made no progress. Select the same file to resume.");
         offset = uploaded.offset;
-        $("upload-progress").value = offset;
+        $("upload-progress").value = 100 * offset / file.size;
         $("upload-text").textContent = `${file.name} · ${Math.floor(offset / file.size * 100)}%`;
       }
     }
@@ -342,8 +354,7 @@ function languageName(code) {
 async function saveSettings() {
   const autoExport = $("auto-export").checked ? { folder: $("auto-folder").value.trim(), levels:
     $("auto-timestamps").checked ? ["segment", "word", "token", "phone"] : [] } : null;
-  await api(base(), "PATCH", { language: $("language").value, vad: $("vad").checked,
-    device: $("device").value, autoExport });
+  await api(base(), "PATCH", { language: $("language").value, vad: $("vad").checked, autoExport });
   await refresh(); status("Preparation settings saved.");
 }
 

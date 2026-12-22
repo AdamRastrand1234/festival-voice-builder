@@ -19,8 +19,10 @@ eSpeak NG
 GPL-3.0-or-later. The distribution's engine supplies phonetic and pronunciation resources.
 https://github.com/espeak-ng/espeak-ng
 
-NVIDIA Parakeet TDT 0.6B v3
-NVIDIA, Creative Commons Attribution 4.0 International. The installation uses model revision 541d1f99c6b0c3cd0b11a95167540bb8edefd82b.
+Klang Pianissimo
+Klang AI AB, Creative Commons Attribution 4.0 International. Pianissimo is fine-tuned from NVIDIA Parakeet TDT 0.6B v3. The installation uses Klang's INT8 ONNX export at revision 63730c6021234f26b9bbae9a07a04fec39e7a52e.
+https://huggingface.co/KlangAI/pianissimo-sv
+https://huggingface.co/KlangAI/pianissimo-sv-onnx
 https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3
 https://creativecommons.org/licenses/by/4.0/
 

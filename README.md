@@ -7,17 +7,19 @@ That is the idea behind Festival Voice Builder. Upload an audio file, choose **B
 ## Getting started on Windows
 
 1. Select **Code → Download ZIP** on GitHub and extract the entire ZIP into its own folder on a local drive.
-2. Run **`install.bat`**. The first installation needs an internet connection and downloads the required components into that folder, including Festival, NVIDIA Parakeet, and a separate portable copy of NVDA. If a download is interrupted, run `install.bat` again to resume it.
+2. Run **`install.bat`**. The first installation needs an internet connection and downloads the required components into that folder, including Festival, Klang Pianissimo, and a separate portable copy of NVDA. If a download is interrupted, run `install.bat` again to resume it.
 3. When installation is complete, run **`run.bat`** to open the app in your default browser. If installation is incomplete, the launcher immediately displays an error and asks you to run `install.bat`.
 4. Choose **New Voice**, upload a recording, and select **Build Voice**. After training, you can compare variants in **Type & Talk** and download the audio as WAV files.
 
 The app is intended for Windows 11 and Windows 10 version 2004 or later, on x64. Installation was tested on Windows 11. Allow at least 15 GB of free space for installation and more for larger voice projects.
 
+**Prepare Transcript** and **Build Voice** show 0–100% progress alongside the current step. Preparation uses [Klang Pianissimo](https://huggingface.co/KlangAI/pianissimo-sv) for every language setting. The official INT8 ONNX export runs locally on the CPU. Klang trained and evaluated this model for Swedish, so review transcripts carefully when working in other languages. Run `install.bat` after updating to download the new model.
+
 ## Spoken numbers and punctuation
 
 New transcripts spell out numbers, percentages and mathematical symbols in the selected or detected language. For example, Swedish `25%` becomes “tjugofem procent” and `2 + 3 = 5` becomes “två plus tre lika med fem”. If a recording contains mostly numbers, choose its language in **Preparation settings** before preparing it.
 
-Ordinary punctuation stays in place. If Parakeet writes a punctuation mark where the recording contains speech, the app checks that short passage again for the spoken name of the mark. You can correct missed words in **Review Transcript**.
+Ordinary punctuation stays in place. If Pianissimo writes a punctuation mark where the recording contains speech, the app checks that short passage again for the spoken name of the mark. You can correct missed words in **Review Transcript**.
 
 Training, transcript exports and LJSpeech exports use the same text. In a timed export, several spoken words can share a single original time span. Token timestamps retain the recognizer’s original text.
 

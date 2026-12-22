@@ -20,10 +20,11 @@ from fastapi.staticfiles import StaticFiles
 from .jobs import Jobs
 from .media import DATA, ROOT, engine_command, linux_path, store_output_folder
 from .nvda_stream import realtime
+from .pianissimo import MODEL_ID, model_available
 from .projects import (DEFAULT_MODEL, MAXIMUM_PROFILE, METHODS, QUALITY, Projects, build_variant_keys,
                        check_id, entries, file_label, new_id, prepared_wavs, refresh_nvda, run_engine,
                        variant_args)
-from .transcribe import LANGUAGES, MODEL_ID, read_json, write_json
+from .transcribe import LANGUAGES, read_json, write_json
 
 PAGES = ROOT / "web"
 CHUNK = 8 * 1024**2
@@ -164,7 +165,7 @@ def interface():
 def session():
     return {"app": "Festival Voice Builder", "token": TOKEN, "methods": METHODS,
             "legacyQualityLabels": {key: label for key, label in QUALITY.items() if key != MAXIMUM_PROFILE},
-            "languages": LANGUAGES, "model": MODEL_ID, "asrAvailable": (DEFAULT_MODEL / "model.safetensors").is_file(),
+            "languages": LANGUAGES, "model": MODEL_ID, "asrAvailable": model_available(DEFAULT_MODEL),
             "free": shutil.disk_usage(DATA).free, "uploadChunk": CHUNK}
 
 
