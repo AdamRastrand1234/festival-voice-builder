@@ -16,7 +16,7 @@ from urllib.request import build_opener, ProxyHandler, Request
 import webbrowser
 
 from .media import DATA, ROOT, RUNTIME
-from .pianissimo import MODEL_DIRECTORY, MODEL_FILES
+from .pianissimo import MODEL_DIRECTORY, MODEL_FILES, MODEL_ID
 from .transcribe import read_json, write_json
 
 OPENER = build_opener(ProxyHandler({}))
@@ -79,7 +79,7 @@ def endpoint_ready(data):
             info = json.load(response)
         token = read_json(data / "service-token.json")["token"]
         if info.get("token") == token and info.get("app") == "Festival Voice Builder":
-            return url
+            return url, info.get("model")
     except (OSError, KeyError, ValueError, URLError):
         pass
     return None
@@ -88,11 +88,12 @@ def endpoint_ready(data):
 def wait_for_service(data, process=None):
     until = time.monotonic() + 22
     while time.monotonic() < until:
-        if url := endpoint_ready(data):
+        if connection := endpoint_ready(data):
+            url, _ = connection
             return url
         if process and process.poll() is not None:
-            url = endpoint_ready(data)
-            if url:
+            if connection := endpoint_ready(data):
+                url, _ = connection
                 return url
             raise RuntimeError(f"The local service exited with status {process.returncode}.")
         time.sleep(0.25)
@@ -143,8 +144,16 @@ def run_worker(data):
 def start_worker(data):
     if os.name == "nt":
         check_installation()
-    if url := endpoint_ready(data):
-        return url
+    if connection := endpoint_ready(data):
+        url, model = connection
+        if model == MODEL_ID:
+            return url
+        # A worker keeps its old imports after an update, while the
+        # subprocesses it launches use the updated files on disk.
+        active = {"queued", "running", "pausing", "cancelling"}
+        if any(read_json(path).get("state") in active for path in (data / "jobs").glob("*.json")):
+            raise RuntimeError("The previous Festival service has active jobs. Open run.bat again when they finish.")
+        stop_worker(data)
     data.mkdir(parents=True, exist_ok=True)
     flag = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
     RUNTIME.mkdir(exist_ok=True)
@@ -155,7 +164,8 @@ def start_worker(data):
 
 
 def stop_worker(data):
-    if url := endpoint_ready(data):
+    if connection := endpoint_ready(data):
+        url, _ = connection
         body = read_json(data / "service-token.json")
         request = Request(url + "/api/shutdown", data=b"", headers={"X-FVB-Token": body["token"]})
         with OPENER.open(request, timeout=5):

@@ -525,6 +525,8 @@ def main():
     parser.add_argument("source", type=Path, nargs="?")
     parser.add_argument("work", type=Path, nargs="?")
     parser.add_argument("--model", type=Path, required=True)
+    # Older callers still pass a device. Pianissimo's ONNX runtime uses the CPU.
+    parser.add_argument("--device", choices=("auto", "cpu", "cuda"), help=argparse.SUPPRESS)
     parser.add_argument("--batch", type=int, default=1)
     parser.add_argument("--language", choices=["auto", *LANGUAGES], default="auto")
     parser.add_argument("--limit", type=int)
