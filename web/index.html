@@ -44,6 +44,8 @@
           <summary>Preparation settings</summary>
           <div class="form-grid">
             <label for="language">Language</label><select id="language"></select>
+            <label for="device">Transcription device</label>
+            <select id="device"><option value="auto">Auto</option><option value="cuda">NVIDIA CUDA</option><option value="cpu">CPU</option></select>
             <label for="vad">Voice activity detection</label>
             <label class="check"><input type="checkbox" id="vad"> Trim detected silence around spoken clips</label>
           </div>

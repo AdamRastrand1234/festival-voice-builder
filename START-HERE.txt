@@ -34,6 +34,6 @@ Allow at least 15 GB of free space for installation. Larger projects need more. 
 
 Pause and Cancel preserve completed transcription segments, analyses, and models. Closing the last Festival browser tab cancels active web jobs. An interrupted stage may need to run again when you next build the voice.
 
-Speech recognition uses Klang Pianissimo's INT8 ONNX model on the CPU for every language setting. Pianissimo was trained for Swedish. Run install.bat after updating to download the model. Festival uses eSpeak NG's pronunciation resources for phonemes. The voice sound comes from the training material and the synthesis method.
+Speech recognition uses Klang Pianissimo for every language setting. Pianissimo was trained for Swedish. Run install.bat after updating. Auto uses the FP16 model on a compatible NVIDIA GPU and the INT8 model on the CPU otherwise. Preparation settings also lets you choose the device. Festival uses eSpeak NG's pronunciation resources for phonemes. The voice sound comes from the training material and the synthesis method.
 
 HMM / HTS trains an .htsvoice model locally and synthesizes speech with the open-source hts_engine. Cambridge HTK in the web interface links to the university's registration and download pages. Accept Cambridge's license there and download its Linux/Unix archive for HTK 3.4.1. Import and install HTK builds the acoustic tools in the app's Ubuntu environment. Registration takes place directly with Cambridge.

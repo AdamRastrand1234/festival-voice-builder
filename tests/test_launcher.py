@@ -4,7 +4,7 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 from fvoice import launcher
-from fvoice.pianissimo import MODEL_ID
+from fvoice.pianissimo import ASR_RUNTIME_VERSION, MODEL_ID
 from fvoice.transcribe import write_json
 
 
@@ -15,7 +15,7 @@ class LauncherTests(unittest.TestCase):
         self.jobs = self.data / "jobs"
         self.jobs.mkdir(parents=True)
         self.url = "http://127.0.0.1:8000"
-        self.endpoint = Mock(return_value=(self.url, "nvidia/parakeet-tdt-0.6b-v3"))
+        self.endpoint = Mock(return_value=(self.url, (MODEL_ID, None)))
         self.stop = Mock()
         self.start = Mock()
         self.ready = Mock(return_value="http://127.0.0.1:8001")
@@ -37,7 +37,7 @@ class LauncherTests(unittest.TestCase):
         self.start.assert_not_called()
 
     def test_service_using_the_current_model_is_reused(self):
-        self.endpoint.return_value = (self.url, MODEL_ID)
+        self.endpoint.return_value = (self.url, (MODEL_ID, ASR_RUNTIME_VERSION))
         self.assertEqual(launcher.start_worker(self.data), self.url)
         self.stop.assert_not_called()
         self.start.assert_not_called()

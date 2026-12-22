@@ -13,7 +13,9 @@ That is the idea behind Festival Voice Builder. Upload an audio file, choose **B
 
 The app is intended for Windows 11 and Windows 10 version 2004 or later, on x64. Installation was tested on Windows 11. Allow at least 15 GB of free space for installation and more for larger voice projects.
 
-**Prepare Transcript** and **Build Voice** show 0–100% progress alongside the current step. Preparation uses [Klang Pianissimo](https://huggingface.co/KlangAI/pianissimo-sv) for every language setting. The official INT8 ONNX export runs locally on the CPU. Klang trained and evaluated this model for Swedish, so review transcripts carefully when working in other languages. Run `install.bat` after updating to download the new model.
+**Prepare Transcript** and **Build Voice** show 0–100% progress alongside the current step. Preparation uses [Klang Pianissimo](https://huggingface.co/KlangAI/pianissimo-sv) for every language setting. Klang trained and evaluated the model for Swedish.
+
+Run `install.bat` after updating to install GPU support on a Windows system with a compatible NVIDIA driver. **Auto** uses Pianissimo FP16 on CUDA when available and Pianissimo INT8 on the CPU otherwise. Choose **NVIDIA CUDA** or **CPU** in **Preparation settings** to set the device explicitly. The transcription step shows which device it is using.
 
 ## Spoken numbers and punctuation
 

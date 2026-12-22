@@ -8,7 +8,7 @@ import shutil
 import subprocess
 import time
 
-from .pianissimo import MODEL_EXPORT, MODEL_FILES, MODEL_REVISION
+from .pianissimo import CUDA_MODEL_FILES, MODEL_EXPORT, MODEL_FILES, MODEL_REVISION
 
 BLOCK_SIZE = 32 * 1024**2
 
@@ -72,10 +72,11 @@ def download_checkpoint(url, checkpoint, size, digest):
     temporary_dir.rmdir()
 
 
-def install(directory):
+def install(directory, cuda=False):
     directory.mkdir(parents=True, exist_ok=True)
     address = f"https://huggingface.co/{MODEL_EXPORT}/resolve/{MODEL_REVISION}"
-    for name, (size, digest) in MODEL_FILES.items():
+    files = MODEL_FILES | CUDA_MODEL_FILES if cuda else MODEL_FILES
+    for name, (size, digest) in files.items():
         target = directory / name
         if target.is_file() and target.stat().st_size == size and sha256(target) == digest:
             continue
@@ -95,5 +96,6 @@ def install(directory):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("destination", type=Path)
+    parser.add_argument("--cuda", action="store_true")
     args = parser.parse_args()
-    install(args.destination)
+    install(args.destination, args.cuda)

@@ -12,7 +12,7 @@ import time
 from pathlib import Path
 
 from .normalization import NORMALIZATION_VERSION, matching_integer_reading, normalize_clip, oral_integer
-from .pianissimo import ASR_RATE, Pianissimo
+from .pianissimo import ASR_RATE, DEVICE_CHOICES, Pianissimo
 from .progress import report_range
 from .symbols import SYMBOLS
 
@@ -193,7 +193,9 @@ def transcribe(source, output, model, batch, limit=None, report=progress, cancel
         count = (frames + stride - 1) // stride
         pending = [index for index in range(count) if not window_path(output, index).is_file()]
         complete = count - len(pending)
-        report("Transcribing with Pianissimo", complete, count, **model.settings)
+        device = model.settings["device"].upper()
+        stage = f"Transcribing with Pianissimo on {device}"
+        report(stage, complete, count, **model.settings)
         while pending:
             if cancel:
                 cancel()
@@ -217,7 +219,7 @@ def transcribe(source, output, model, batch, limit=None, report=progress, cancel
                            {"index": index, "text": text, "words": words})
                 complete += 1
             del pending[:len(indexes)]
-            report("Transcribing with Pianissimo", complete, count,
+            report(stage, complete, count,
                    elapsed=round(time.monotonic() - began, 2), **model.settings)
 
 
@@ -525,9 +527,9 @@ def main():
     parser.add_argument("source", type=Path, nargs="?")
     parser.add_argument("work", type=Path, nargs="?")
     parser.add_argument("--model", type=Path, required=True)
-    # Older callers still pass a device. Pianissimo's ONNX runtime uses the CPU.
-    parser.add_argument("--device", choices=("auto", "cpu", "cuda"), help=argparse.SUPPRESS)
-    parser.add_argument("--batch", type=int, default=1)
+    parser.add_argument("--device", choices=DEVICE_CHOICES, default="auto")
+    parser.add_argument("--batch", type=int)
+    parser.add_argument("--device-cache", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--language", choices=["auto", *LANGUAGES], default="auto")
     parser.add_argument("--limit", type=int)
     parser.add_argument("--clips", type=Path)
@@ -537,11 +539,11 @@ def main():
     options = parser.parse_args()
     if not options.proof_session and (options.source is None or options.work is None):
         parser.error("Provide the source and work paths for transcription.")
-    if options.batch < 1:
+    if options.batch is not None and options.batch < 1:
         parser.error("--batch must be a positive number.")
     if not options.proof_session:
         progress("Loading Pianissimo", percent=0)
-    model = Pianissimo(options.model)
+    model = Pianissimo(options.model, options.device)
     if options.proof_session:
         for line in sys.stdin:
             path, reference = json.loads(line)
@@ -551,14 +553,21 @@ def main():
                 reply = {"proof_error": str(exc)}
             print(json.dumps(reply, ensure_ascii=True), flush=True)
         return
-    asr_report = report_range(progress, 0, 90 if options.clips else 100)
-    transcribe(options.source, options.work, model, options.batch, options.limit, report=asr_report)
+    if model.cuda_error:
+        progress("Using Pianissimo on CPU after CUDA initialization failed", percent=0, detail=model.cuda_error)
+    device = model.settings["device"]
+    work = options.work / device if options.device_cache else options.work
+    clips = options.clips / device if options.device_cache and options.clips else options.clips
+    asr_report = report_range(progress, 0, 90 if clips else 100)
+    transcribe(options.source, work, model, options.batch or model.batch_size(), options.limit, report=asr_report)
     del model
-    if options.clips:
+    if clips:
         clips_report = report_range(progress, 90, 100)
         clips_report("Preparing training WAV files")
-        prepare_clips(options.source, options.work, options.clips, options.source_id, options.language,
+        prepare_clips(options.source, work, clips, options.source_id, options.language,
                       not options.no_vad, report=clips_report)
+        if options.device_cache:
+            write_json(options.clips / "device.json", {"device": device})
 
 
 if __name__ == "__main__":

@@ -163,13 +163,33 @@ if (-not (Test-Path -LiteralPath $Python)) {
 $Packages = Join-Path $fvbRuntime 'python-packages'
 $env:PYTHONPATH = $Packages
 
-Write-Host 'Installing the local transcription runtime'
+$Backend = 'cpu'
+if (Get-Command nvidia-smi.exe -ErrorAction SilentlyContinue) {
+    $Driver = & nvidia-smi.exe --query-gpu=driver_version --format=csv,noheader,nounits 2>$null | Select-Object -First 1
+    if ($Driver -match '^\s*(\d+\.\d+)\s*$' -and [version]$Matches[1] -ge [version]'570.65') { $Backend = 'cu128' }
+}
+Write-Host "Installing the local transcription runtime ($Backend)"
 $env:UV_HTTP_TIMEOUT = '180'
-Invoke-Checked $Uv @('pip', 'install', '--python', $Python, '--target', $Packages, '--torch-backend', 'cpu', '--link-mode', 'hardlink',
+$PackageArgs = @('pip', 'install', '--python', $Python, '--target', $Packages, '--torch-backend', $Backend, '--link-mode', 'hardlink',
     '--default-index', 'https://pypi.org/simple', '--requirements', (Join-Path $PSScriptRoot 'requirements.txt'))
+if ($Backend -eq 'cu128') {
+    foreach ($Package in @('torch', 'torchaudio')) {
+        $VersionFile = Join-Path $Packages "$Package/version.py"
+        if ((Test-Path -LiteralPath $VersionFile) -and (Get-Content -LiteralPath $VersionFile -Raw) -notmatch '\+cu128\b') {
+            $PackageArgs += @('--reinstall-package', $Package)
+        }
+    }
+}
+Invoke-Checked $Uv $PackageArgs
 
+$ModelArgs = @('-m', 'fvoice.install_model', (Join-Path $fvbRuntime 'pianissimo-sv'))
+if ($Backend -eq 'cu128') {
+    Invoke-Checked $Uv @('pip', 'install', '--python', $Python, '--target', (Join-Path $fvbRuntime 'onnx-cuda'),
+        '--link-mode', 'hardlink', '--no-deps', '--default-index', 'https://pypi.org/simple', 'onnxruntime-gpu==1.26.0')
+    $ModelArgs += '--cuda'
+}
 Write-Host 'Verifying the official Klang Pianissimo model'
-Invoke-Checked $Python @('-m', 'fvoice.install_model', (Join-Path $fvbRuntime 'pianissimo-sv'))
+Invoke-Checked $Python $ModelArgs
 
 if (-not (Test-Path -LiteralPath (Join-Path $fvbVm 'ready'))) {
     Write-Host 'Preparing Festival, FestVox, eSpeak NG and FFmpeg in the folder-local guest'

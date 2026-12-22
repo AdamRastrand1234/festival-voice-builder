@@ -16,7 +16,7 @@ from urllib.request import build_opener, ProxyHandler, Request
 import webbrowser
 
 from .media import DATA, ROOT, RUNTIME
-from .pianissimo import MODEL_DIRECTORY, MODEL_FILES, MODEL_ID
+from .pianissimo import ASR_RUNTIME_VERSION, MODEL_DIRECTORY, MODEL_FILES, MODEL_ID
 from .transcribe import read_json, write_json
 
 OPENER = build_opener(ProxyHandler({}))
@@ -79,7 +79,7 @@ def endpoint_ready(data):
             info = json.load(response)
         token = read_json(data / "service-token.json")["token"]
         if info.get("token") == token and info.get("app") == "Festival Voice Builder":
-            return url, info.get("model")
+            return url, (info.get("model"), info.get("asrRuntimeVersion"))
     except (OSError, KeyError, ValueError, URLError):
         pass
     return None
@@ -145,8 +145,8 @@ def start_worker(data):
     if os.name == "nt":
         check_installation()
     if connection := endpoint_ready(data):
-        url, model = connection
-        if model == MODEL_ID:
+        url, runtime = connection
+        if runtime == (MODEL_ID, ASR_RUNTIME_VERSION):
             return url
         # A worker keeps its old imports after an update, while the
         # subprocesses it launches use the updated files on disk.

@@ -356,20 +356,21 @@ class Projects:
                 data.mkdir(parents=True, exist_ok=True)
                 normalized = audio_conversion(original, data / "audio.wav", check, report_range(source_report, 0, 5))
                 asr = data / f"asr-{preparation_version}"
-                key = source_id + "-clips"
-                native = directory / key
+                native = directory / (source_id + "-clips")
+                selection = native / "device.json"
+                if not selection.is_file():
+                    command = [sys.executable, "-m", "fvoice.transcribe", normalized, asr, "--model",
+                               DEFAULT_MODEL, "--device", project["device"], "--device-cache", "--clips", native,
+                               "--source-id", source_id, "--language", project["language"]]
+                    if not project["vad"]:
+                        command.append("--no-vad")
+                    run_progress(command, check, report_range(source_report, 5, 98))
+                device = read_json(selection)["device"]
+                if device not in {"cpu", "cuda"}:
+                    raise ValueError("The transcription cache has an invalid device.")
+                native /= device
                 manifest = native / "clips.jsonl"
-                try:
-                    if not manifest.is_file():
-                        command = [sys.executable, "-m", "fvoice.transcribe", normalized, asr, "--model",
-                                   DEFAULT_MODEL, "--clips", native,
-                                   "--source-id", source_id, "--language", project["language"]]
-                        if not project["vad"]:
-                            command.append("--no-vad")
-                        run_progress(command, check, report_range(source_report, 5, 98))
-                finally:
-                    if (asr / "asr.json").is_file():
-                        asr_settings = read_json(asr / "asr.json")
+                asr_settings = read_json(asr / device / "asr.json")
             source_report("Collecting prepared clips", percent=98)
             count = 0
             for row in entries(manifest):
@@ -505,7 +506,7 @@ class Projects:
                     try:
                         if recognizer is None:
                             command = [sys.executable, "-m", "fvoice.transcribe", "--proof-session",
-                                       "--model", DEFAULT_MODEL]
+                                       "--model", DEFAULT_MODEL, "--device", project["device"]]
                             recognizer = processes.enter_context(JobProcess(command, input_pipe=True))
                         reading = read_proof(recognizer, proof, reference, check)
                         result["intelligibility"] = reading

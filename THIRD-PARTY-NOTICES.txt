@@ -20,7 +20,7 @@ GPL-3.0-or-later. The distribution's engine supplies phonetic and pronunciation 
 https://github.com/espeak-ng/espeak-ng
 
 Klang Pianissimo
-Klang AI AB, Creative Commons Attribution 4.0 International. Pianissimo is fine-tuned from NVIDIA Parakeet TDT 0.6B v3. The installation uses Klang's INT8 ONNX export at revision 63730c6021234f26b9bbae9a07a04fec39e7a52e.
+Klang AI AB, Creative Commons Attribution 4.0 International. Pianissimo is fine-tuned from NVIDIA Parakeet TDT 0.6B v3. The installation uses Klang's INT8 and FP16 ONNX exports at revision 63730c6021234f26b9bbae9a07a04fec39e7a52e.
 https://huggingface.co/KlangAI/pianissimo-sv
 https://huggingface.co/KlangAI/pianissimo-sv-onnx
 https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3

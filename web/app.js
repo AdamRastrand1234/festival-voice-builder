@@ -109,6 +109,7 @@ async function selectVoice(id) {
   $("page-title").textContent = data.name;
   $("rename").value = data.name;
   $("language").value = data.language;
+  $("device").value = data.device || "auto";
   $("vad").checked = data.vad;
   $("auto-export").checked = !!data.autoExport;
   $("auto-folder-row").hidden = !data.autoExport;
@@ -125,9 +126,11 @@ function renderProject() {
   $("source-list").replaceChildren(...sourceView);
   const detected = data.prepared?.language;
   const actual = data.prepared?.asr;
-  let model = sessionState.asrAvailable ? `${sessionState.model} · CPU · INT8` :
-    `${sessionState.model} · installation incomplete`;
-  if (actual) model = `${actual.model || sessionState.model} · ${actual.device === "cuda" ? "CUDA" : "CPU"} · ${actual.precision.toUpperCase()}`;
+  const cuda = data.device === "cuda" || (data.device !== "cpu" && sessionState.cudaAvailable);
+  const available = cuda ? sessionState.cudaAvailable : sessionState.asrAvailable;
+  let model = `${sessionState.model} · ${cuda ? "NVIDIA CUDA · FP16" : "CPU · INT8"}`;
+  if (!available) model += " · installation incomplete";
+  if (actual) model += ` · Last transcription (${actual.model || sessionState.model}, ${actual.device.toUpperCase()}, ${actual.precision.toUpperCase()})`;
   if (detected) model += ` · ${languageName(detected)} · ${data.prepared.clips} training clips`;
   $("model-info").textContent = model;
   const active = data.jobs.some((job) => ["queued", "running", "paused", "pausing", "cancelling"].includes(job.state));
@@ -354,7 +357,8 @@ function languageName(code) {
 async function saveSettings() {
   const autoExport = $("auto-export").checked ? { folder: $("auto-folder").value.trim(), levels:
     $("auto-timestamps").checked ? ["segment", "word", "token", "phone"] : [] } : null;
-  await api(base(), "PATCH", { language: $("language").value, vad: $("vad").checked, autoExport });
+  await api(base(), "PATCH", { language: $("language").value, device: $("device").value,
+    vad: $("vad").checked, autoExport });
   await refresh(); status("Preparation settings saved.");
 }
 
@@ -603,6 +607,7 @@ async function setup() {
   });
   $("language").replaceChildren(option("auto", "Detect automatically"),
     ...sessionState.languages.map((code) => option(code, languageName(code))).sort((a, b) => a.text.localeCompare(b.text)));
+  $("device").querySelector('[value="cuda"]').disabled = !sessionState.cudaAvailable;
   for (const cancel of document.querySelectorAll("[data-close]")) cancel.addEventListener("click", () => cancel.closest("dialog").close());
   bind("new-voice", "click", () => { $("voice-name").value = ""; resetDialog("create-dialog"); });
   bind("create-form", "submit", async () => {

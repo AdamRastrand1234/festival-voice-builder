@@ -20,7 +20,7 @@ from fastapi.staticfiles import StaticFiles
 from .jobs import Jobs
 from .media import DATA, ROOT, engine_command, linux_path, store_output_folder
 from .nvda_stream import realtime
-from .pianissimo import MODEL_ID, model_available
+from .pianissimo import ASR_RUNTIME_VERSION, DEVICE_CHOICES, MODEL_ID, cuda_installed, model_available
 from .projects import (DEFAULT_MODEL, MAXIMUM_PROFILE, METHODS, QUALITY, Projects, build_variant_keys,
                        check_id, entries, file_label, new_id, prepared_wavs, refresh_nvda, run_engine,
                        variant_args)
@@ -166,6 +166,7 @@ def session():
     return {"app": "Festival Voice Builder", "token": TOKEN, "methods": METHODS,
             "legacyQualityLabels": {key: label for key, label in QUALITY.items() if key != MAXIMUM_PROFILE},
             "languages": LANGUAGES, "model": MODEL_ID, "asrAvailable": model_available(DEFAULT_MODEL),
+            "asrRuntimeVersion": ASR_RUNTIME_VERSION, "cudaAvailable": cuda_installed(DEFAULT_MODEL),
             "free": shutil.disk_usage(DATA).free, "uploadChunk": CHUNK}
 
 
@@ -255,7 +256,7 @@ def change_project(id_: str, body: dict):
     mutable(id_)
     if "language" in body and body["language"] not in ["auto", *LANGUAGES]:
         raise ValueError("Choose a supported language or automatic language identification.")
-    if "device" in body and body["device"] not in {"auto", "cpu", "cuda"}:
+    if "device" in body and body["device"] not in DEVICE_CHOICES:
         raise ValueError("Choose Auto, CUDA or CPU.")
     if "vad" in body and type(body["vad"]) is not bool:
         raise ValueError("VAD must be enabled or disabled.")
