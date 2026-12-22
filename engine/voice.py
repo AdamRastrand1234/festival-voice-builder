@@ -418,6 +418,12 @@ def build_cg(work, aligned, method, profile):
             if "(set! cg:rfs nil)" in text:
                 replace(settings, "(set! cg:rfs nil)", f"(set! cg:rfs {number})")
             random_forest_scripts(work, number)
+        # The model tree starts with FestVox's descriptor templates. Wagon
+        # needs the actual MFA phone and state inventories before fitting.
+        tool(work, "prepare-ClusterGen-descriptors", "sh", "bin/do_clustergen", "generate_statenames")
+        description = (work / "festival/clunits/mcep.desc").read_text(encoding="ascii")
+        if "state names" in description or "phone names" in description:
+            raise RuntimeError("FestVox did not populate the acoustic feature description from the MFA phones.")
         heap = 14000000
         workers = cluster_worker_count(heap)
         emit("Fitting ClusterGen with available memory", workers=workers)
