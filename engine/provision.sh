@@ -20,17 +20,24 @@ if [[ ${1:-} == --install-packages ]]; then
     apt-get update -qq
     apt-get install -y --no-install-recommends festival speech-tools libestools-dev espeak-ng python3 python3-numpy \
         perl tcsh sox libsox-fmt-all htsengine file make g++ ca-certificates curl bzip2 tini ffmpeg sshfs
-elif "$runtime_only" && ! command -v bzip2 >/dev/null; then
-    apt-get update -qq
-    apt-get install -y --no-install-recommends bzip2
 fi
 
 speech_runtime="$base/speech-v1"
-if [[ ! -f "$speech_runtime/.ready" ]]; then
+check_speech_runtime() {
+    [[ -x "$speech_runtime/bin/python" && -x "$speech_runtime/bin/mfa" ]] &&
+        OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 "$speech_runtime/bin/python" -c 'import pyworld, sklearn' &&
+        PATH="$speech_runtime/bin:$PATH" OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 "$speech_runtime/bin/mfa" version
+}
+
+if ! check_speech_runtime >/dev/null 2>&1; then
     mamba_version=2.9.0-0
     mamba_sha=8761c382127e6363bd9e0a2451aa3ef90d071a79133f736e2f759a3bf13040dd
     if [[ ! -x "$base/bin/micromamba" ]]; then
-        curl --fail --silent --show-error --location --retry 2 \
+        if ! command -v bzip2 >/dev/null; then
+            apt-get update -qq
+            apt-get install -y --no-install-recommends bzip2
+        fi
+        curl --fail --silent --show-error --location --retry 2 --connect-timeout 15 \
             "https://conda.anaconda.org/conda-forge/linux-64/micromamba-$mamba_version.tar.bz2" \
             -o "$base/micromamba.tar.bz2"
         printf '%s  %s\n' "$mamba_sha" "$base/micromamba.tar.bz2" | sha256sum --check
@@ -38,13 +45,16 @@ if [[ ! -f "$speech_runtime/.ready" ]]; then
         rm -f -- "$base/micromamba.tar.bz2"
     fi
     export MAMBA_ROOT_PREFIX="$base/mamba"
-    "$base/bin/micromamba" create --yes --no-rc --override-channels -c conda-forge \
+    mamba_action=(create)
+    if [[ -f "$speech_runtime/conda-meta/history" ]]; then
+        mamba_action=(install --force-reinstall)
+    fi
+    "$base/bin/micromamba" "${mamba_action[@]}" --yes --no-rc --override-channels -c conda-forge \
         -p "$speech_runtime" python=3.12 montreal-forced-aligner=3.3.10 pyworld=0.3.5 scikit-learn=1.7.2 'setuptools<81'
-    "$speech_runtime/bin/python" -c 'import pyworld, sklearn'
-    "$base/bin/micromamba" run -p "$speech_runtime" mfa version
-    touch "$speech_runtime/.ready"
+    check_speech_runtime
     "$base/bin/micromamba" clean --yes --all
 fi
+touch "$speech_runtime/.ready"
 if "$runtime_only"; then
     exit
 fi

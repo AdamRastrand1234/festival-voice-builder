@@ -8,7 +8,7 @@ That is the idea behind Festival Voice Builder. Upload an audio file, choose **B
 
 1. Select **Code → Download ZIP** on GitHub and extract the entire ZIP into its own folder on a local drive.
 2. Run **`install.bat`**. The first installation needs an internet connection and downloads the required components into that folder, including Festival, Klang Pianissimo, and a separate portable copy of NVDA. If a download is interrupted, run `install.bat` again to resume it.
-3. When installation is complete, run **`run.bat`** to open the app in your default browser. If installation is incomplete, the launcher immediately displays an error and asks you to run `install.bat`.
+3. When installation is complete, run **`run.bat`** to open the app in your default browser. If an older installation is missing the MFA and WORLD setup, the launcher prepares it before opening the app. A download is needed only if the speech runtime is missing or damaged. Run `install.bat` to restore other missing components.
 4. Choose **New Voice**, upload a recording, and select **Build Voice**. After training, you can compare variants in **Type & Talk** and download the audio as WAV files.
 
 The app is intended for Windows 11 and Windows 10 version 2004 or later, on x64. Installation was tested on Windows 11. Allow at least 15 GB of free space for installation and more for larger voice projects.

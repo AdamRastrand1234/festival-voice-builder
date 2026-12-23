@@ -2,7 +2,7 @@ FESTIVAL VOICE BUILDER
 
 1. On GitHub, select Code and then Download ZIP. Extract the entire ZIP into its own folder on a local Windows drive.
 2. Run install.bat. The first installation needs an internet connection and downloads programs and models from official sources. All components are stored in the folder you extracted. If a download is interrupted, run install.bat again to resume it.
-3. When installation is complete, run run.bat to open Festival Voice Builder in your default browser. If installation is incomplete, run.bat immediately displays an error and asks you to run install.bat. Run the same launcher again if you close the browser tab.
+3. When installation is complete, run run.bat to open Festival Voice Builder in your default browser. An older installation can prepare its MFA and WORLD setup on the first launch. A download is needed only if the speech runtime is missing or damaged. Run install.bat to restore other missing components. Run the same launcher again if you close the browser tab.
 
 MOVING OR REMOVING THE APP
 

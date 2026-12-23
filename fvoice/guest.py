@@ -298,24 +298,23 @@ def prepare_disk():
 
 def provision():
     prepare_disk()
-    install = not READY.exists()
-    upgrade = not SPEECH_READY.is_file()
-    guest = Guest(online=install or upgrade)
+    install = not READY.is_file()
+    SPEECH_READY.unlink(missing_ok=True)
+    guest = Guest(online=True)
     try:
         if install:
             guest.run("/usr/bin/cloud-init", "status", "--wait", timeout=190, show=True)
-        if install or upgrade:
-            with ssh(guest.port) as client, client.open_sftp() as files:
-                files.put(str(ROOT / "engine/provision.sh"), "/tmp/fvb-provision.sh")
-            option = "--install-packages" if install else "--speech-runtime-only"
-            guest.run("/bin/bash", "/tmp/fvb-provision.sh", option, timeout=3600, show=True)
+        with ssh(guest.port) as client, client.open_sftp() as files:
+            files.put(str(ROOT / "engine/provision.sh"), "/tmp/fvb-provision.sh")
+        option = "--install-packages" if install else "--speech-runtime-only"
+        guest.run("/bin/bash", "/tmp/fvb-provision.sh", option, timeout=3600, show=True)
         guest.run("/usr/bin/rm", "-f", "/tmp/fvb-provision.sh")
         guest.connect_share()
         guest.run("/usr/bin/festival", "--version", show=True)
-        READY.touch()
-        SPEECH_READY.touch()
     finally:
         guest.close()
+    READY.touch()
+    SPEECH_READY.touch()
 
 
 _guest = None

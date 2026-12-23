@@ -2,6 +2,7 @@
 
 import argparse
 from configparser import ConfigParser, Error as ConfigError
+from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
@@ -21,6 +22,7 @@ from .transcribe import read_json, write_json
 
 OPENER = build_opener(ProxyHandler({}))
 LOOPBACK = re.compile(r"http://127\.0\.0\.1:[0-9]{1,5}\Z")
+SPEECH_READY = RUNTIME / "vm/speech-v1"
 RUNTIME_FILES = (
     "python-packages/fastapi/__init__.py", "python-packages/uvicorn/__init__.py",
     "python-packages/numpy/__init__.py", "python-packages/scipy/__init__.py",
@@ -37,16 +39,18 @@ RUNTIME_FILES = (
 )
 
 
-def check_installation():
+def check_installation(*, require_speech=True):
     model_sizes = {RUNTIME / MODEL_DIRECTORY / name: size for name, (size, _) in MODEL_FILES.items()}
     resources = [*model_sizes,
                  *(RUNTIME / name for name in RUNTIME_FILES),
                  *(ROOT / name for name in ("web/index.html", "web/app.js", "web/style.css", "engine/voice.py",
                                             "FestivalSpeechSynthesizer.nvda-addon"))]
     for path in resources:
+        if path == SPEECH_READY and not require_speech:
+            continue
         try:
             details = path.stat()
-            minimum = 0 if path in {RUNTIME / "vm/ready", RUNTIME / "vm/speech-v1"} else 1
+            minimum = 0 if path in {RUNTIME / "vm/ready", SPEECH_READY} else 1
             ready = S_ISREG(details.st_mode) and details.st_size >= minimum
             if path in model_sizes:
                 ready = ready and details.st_size == model_sizes[path]
@@ -141,19 +145,43 @@ def run_worker(data):
             server.run(sockets=[listener])
 
 
+@contextmanager
+def guest_setup_lock():
+    folder = RUNTIME / "vm"
+    folder.mkdir(parents=True, exist_ok=True)
+    with (folder / "setup.lock").open("a+b") as lock:
+        if not locked(lock):
+            raise RuntimeError("Another Festival launcher is preparing the local engine. Try again when it finishes.")
+        yield
+
+
+def prepare_guest(data):
+    from .guest import provision
+
+    if endpoint_ready(data):
+        stop_idle_worker(data, "Festival has active jobs. Prepare the engine when they finish.")
+    print("Preparing Festival, WORLD and Montreal Forced Aligner in the local engine", flush=True)
+    provision()
+
+
 def start_worker(data):
-    if os.name == "nt":
-        check_installation()
+    if os.name != "nt":
+        return start_service(data)
+    check_installation(require_speech=False)
+    with guest_setup_lock():
+        if not SPEECH_READY.is_file():
+            prepare_guest(data)
+        return start_service(data)
+
+
+def start_service(data):
     if connection := endpoint_ready(data):
         url, runtime = connection
         if runtime == (MODEL_ID, ASR_RUNTIME_VERSION):
             return url
         # A worker keeps its old imports after an update, while the
         # subprocesses it launches use the updated files on disk.
-        active = {"queued", "running", "pausing", "cancelling"}
-        if any(read_json(path).get("state") in active for path in (data / "jobs").glob("*.json")):
-            raise RuntimeError("The previous Festival service has active jobs. Open run.bat again when they finish.")
-        stop_worker(data)
+        stop_idle_worker(data, "The previous Festival service has active jobs. Open run.bat again when they finish.")
     data.mkdir(parents=True, exist_ok=True)
     flag = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
     RUNTIME.mkdir(exist_ok=True)
@@ -161,6 +189,13 @@ def start_worker(data):
         process = subprocess.Popen([sys.executable, "-m", "fvoice.launcher", "--worker"], cwd=ROOT,
                                    stdout=log, stderr=log, stdin=subprocess.DEVNULL, creationflags=flag)
     return wait_for_service(data, process)
+
+
+def stop_idle_worker(data, error):
+    active = {"queued", "running", "pausing", "cancelling"}
+    if any(read_json(path).get("state") in active for path in (data / "jobs").glob("*.json")):
+        raise RuntimeError(error)
+    stop_worker(data)
 
 
 def stop_worker(data):
@@ -215,6 +250,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--worker", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--check-install", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--prepare-guest", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--register-only", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--service-only", action="store_true")
     parser.add_argument("--stop", action="store_true")
@@ -222,6 +258,9 @@ def main():
     args = parser.parse_args()
     if args.check_install:
         check_installation()
+    elif args.prepare_guest:
+        with guest_setup_lock():
+            prepare_guest(DATA)
     elif args.register_only:
         DATA.mkdir(parents=True, exist_ok=True)
         register()

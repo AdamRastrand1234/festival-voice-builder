@@ -94,7 +94,8 @@ Write-Host 'Preparing the portable Linux engine'
 $fvbQemu = Join-Path $fvbVm 'qemu'
 if (-not (Test-Path -LiteralPath (Join-Path $fvbQemu 'qemu-system-x86_64.exe')) -or
     -not (Test-Path -LiteralPath (Join-Path $fvbQemu 'qemu-img.exe')) -or
-    -not (Test-Path -LiteralPath (Join-Path $fvbQemu 'share\edk2-x86_64-code.fd'))) {
+    -not (Test-Path -LiteralPath (Join-Path $fvbQemu 'share\edk2-x86_64-code.fd')) -or
+    -not (Test-Path -LiteralPath (Join-Path $fvbQemu 'share\edk2-i386-vars.fd'))) {
     $archive = Join-Path $fvbDownloads 'qemu-w64-setup-20260811.exe'
     Get-VerifiedDownload 'https://qemu.weilnetz.de/w64/2026/qemu-w64-setup-20260811.exe' $archive '5bcf9eed634e8575a37b74f445af41a2fe4106da512d0c30c368301d4c105037fdfab40a5287367a28a957624cddebbc8c07e16c88ab6634f554cdf3d16bf543' 'SHA512'
     New-Item -ItemType Directory -Force -Path $fvbQemu | Out-Null
@@ -156,9 +157,12 @@ $env:UV_NO_CONFIG = '1'
 foreach ($key in @('UV_INDEX','UV_DEFAULT_INDEX','UV_INDEX_URL','UV_EXTRA_INDEX_URL','UV_FIND_LINKS','UV_TORCH_BACKEND','VIRTUAL_ENV')) {
     Remove-Item -LiteralPath "Env:$key" -ErrorAction SilentlyContinue
 }
-$Python = Join-Path $env:UV_PYTHON_INSTALL_DIR "cpython-$PythonVersion-windows-x86_64-none\python.exe"
-if (-not (Test-Path -LiteralPath $Python)) {
-    Invoke-Checked $Uv @('python', 'install', $PythonVersion, '--no-bin')
+$PythonHome = Join-Path $env:UV_PYTHON_INSTALL_DIR "cpython-$PythonVersion-windows-x86_64-none"
+$Python = Join-Path $PythonHome 'python.exe'
+if (-not (Test-Path -LiteralPath $Python -PathType Leaf) -or
+    -not (Test-Path -LiteralPath (Join-Path $PythonHome 'python311.dll') -PathType Leaf) -or
+    -not (Test-Path -LiteralPath (Join-Path $PythonHome 'Lib\encodings\__init__.py') -PathType Leaf)) {
+    Invoke-Checked $Uv @('python', 'install', $PythonVersion, '--no-bin', '--reinstall')
 }
 $Packages = Join-Path $fvbRuntime 'python-packages'
 $env:PYTHONPATH = $Packages
@@ -191,16 +195,13 @@ if ($Backend -eq 'cu128') {
 Write-Host 'Verifying the official Klang Pianissimo model'
 Invoke-Checked $Python $ModelArgs
 
-if (-not (Test-Path -LiteralPath (Join-Path $fvbVm 'ready')) -or
-    -not (Test-Path -LiteralPath (Join-Path $fvbVm 'speech-v1'))) {
-    Write-Host 'Preparing Festival, WORLD and Montreal Forced Aligner in the folder-local guest'
-    Invoke-Checked $Python @('-m', 'fvoice.guest', 'prepare')
-}
+Invoke-Checked $Python @('-m', 'fvoice.launcher', '--prepare-guest')
 
 Write-Host 'Preparing the separate portable NVDA copy'
 $fvbNvda = Join-Path $fvbRuntime 'nvda'
 $nvdaBin = Join-Path $fvbNvda 'bin'
-if (-not (Test-Path -LiteralPath (Join-Path $nvdaBin 'nvda_noUIAccess.exe'))) {
+if (-not (Test-Path -LiteralPath (Join-Path $nvdaBin 'nvda_noUIAccess.exe') -PathType Leaf) -or
+    -not (Test-Path -LiteralPath (Join-Path $nvdaBin 'library.zip') -PathType Leaf)) {
     $archive = Join-Path $fvbDownloads 'nvda_2026.3.2.exe'
     Get-VerifiedDownload 'https://download.nvaccess.org/releases/2026.3.2/nvda_2026.3.2.exe' $archive 'daf2abfe6f94ba4cb842d39f1a65224a6c6954ad1cb965332d554b70169bd13e'
     $stage = Join-Path $fvbNvda 'extract'
@@ -211,7 +212,13 @@ if (-not (Test-Path -LiteralPath (Join-Path $nvdaBin 'nvda_noUIAccess.exe'))) {
         $nvdaBin.StartsWith($fvbNvda + '\', [StringComparison]::OrdinalIgnoreCase))) {
         throw 'Unexpected portable NVDA installation path.'
     }
-    Move-Item -LiteralPath $payload -Destination $nvdaBin
+    if (Test-Path -LiteralPath $nvdaBin -PathType Container) {
+        Get-ChildItem -LiteralPath $payload -Force | ForEach-Object {
+            Copy-Item -LiteralPath $_.FullName -Destination $nvdaBin -Recurse -Force
+        }
+    } else {
+        Move-Item -LiteralPath $payload -Destination $nvdaBin
+    }
 }
 
 Invoke-Checked $Python @('-m', 'fvoice.build_addon')
