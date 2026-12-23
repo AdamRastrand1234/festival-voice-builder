@@ -1,9 +1,5 @@
-"""Fit Festival phone-context models to acoustic features resynthesized by WORLD."""
+"""Play previously trained standalone WORLD voices."""
 
-from concurrent.futures import ProcessPoolExecutor
-import hashlib
-import math
-import os
 from pathlib import Path
 import tempfile
 import time
@@ -11,19 +7,15 @@ import time
 import joblib
 import numpy as np
 import pyworld
-from sklearn.ensemble import RandomForestRegressor
-from sklearn.tree import DecisionTreeRegressor
 
-from hybrid import hybrid_frontend, phones_from_file, read_pcm, scheme_dump
+from hybrid import hybrid_frontend, phones_from_file
 from linguistics import Pronouncer, VOICELESS, base_sound, encode, scheme_string
-from voice import RATE, checkpoint, chunks, emit, load_json, make_model_tree, tool
+from voice import RATE, chunks, tool
 from world_vocoder import FFT_SIZE, pcm16, stabilize_f0, write_wave
 
 FRAME_MS = 5.0
 FRAME_SECONDS = FRAME_MS / 1000
 SPECTRAL_SIZE = 48
-MAX_FRAMES_PER_PHONE = 16000
-MAX_TRAINING_FRAMES = 400000
 
 
 def phone_contexts(phones, index):
@@ -43,141 +35,6 @@ def predictors(contexts, size, position=None):
     if position is not None:
         flags[:, -1] = position
     return flags
-
-
-def extract_clip(args):
-    wav, labels, index, stride, offset = args
-    phones = phones_from_file(labels)
-    signal = np.ascontiguousarray(read_pcm(wav), dtype=np.float64)
-    f0, times = pyworld.harvest(signal, RATE, f0_floor=55, f0_ceil=650, frame_period=FRAME_MS)
-    spectrum = pyworld.cheaptrick(signal, f0, times, RATE, fft_size=FFT_SIZE)
-    noise = pyworld.d4c(signal, f0, times, RATE, fft_size=FFT_SIZE)
-    spectrum = pyworld.code_spectral_envelope(spectrum, RATE, SPECTRAL_SIZE)
-    noise = pyworld.code_aperiodicity(noise, RATE)
-    voiced = f0 > 0
-    if voiced.any():
-        pitch = np.interp(times, times[voiced], np.log(f0[voiced]))
-    else:
-        pitch = np.full(len(times), np.log(140))
-    acoustic = np.column_stack((voiced, pitch, spectrum, noise)).astype(np.float32)
-    contexts = phone_contexts(phones, index)
-    starts = np.asarray([row[1] for row in phones])
-    ends = np.asarray([row[2] for row in phones])
-    duration = np.maximum(ends - starts, FRAME_SECONDS)
-    frames = np.arange(offset, np.searchsorted(times, ends[-1]), stride)
-    owners = np.searchsorted(ends, times[frames], side="right")
-    position = np.clip((times[frames] - starts[owners]) / duration[owners], 0, 1)
-    return contexts, duration, contexts[owners], position, acoustic[frames]
-
-
-def extract_world(aligned, cache):
-    source = load_json(aligned / "source.json")
-    symbols = ["pau", *sorted(source["inventory"].values())]
-    index = {phone: number for number, phone in enumerate(symbols)}
-    with tempfile.TemporaryDirectory(prefix="world-analysis-", dir=aligned) as folder:
-        folder = Path(folder)
-        clips = source["files"]
-        wavs = aligned / "wav"
-        samples = sum((wavs / f"{clip}.wav").stat().st_size // 2 for clip in clips)
-        stride = max(2, math.ceil(samples / (RATE * FRAME_SECONDS * MAX_TRAINING_FRAMES)))
-        parts = [[] for _ in range(5)]
-        workers = min(8, len(os.sched_getaffinity(0)))
-        analyzed = {}
-        reused = 0
-        with ProcessPoolExecutor(max_workers=workers) as pool:
-            for start in range(0, len(clips), 300):
-                group = clips[start:start + 300]
-                script = folder / "phones.scm"
-                forms = [scheme_dump()]
-                inputs = []
-                for number, clip in enumerate(group, start):
-                    labels = folder / f"{clip}.tsv"
-                    forms.append(f'(fvb-dump-phones (utt.load nil "festival/utts/{clip}.utt") '
-                                 f'{scheme_string(str(labels))})')
-                    inputs.append((wavs / f"{clip}.wav", labels, index, stride, number % stride))
-                script.write_text("\n".join(forms) + "\n", encoding="ascii")
-                tool(aligned, f"WORLD phone contexts {start // 300 + 1}", "festival", "-b", script)
-                jobs = {}
-                order = []
-                for args in inputs:
-                    wav, labels, _, _, offset = args
-                    with wav.open("rb") as audio:
-                        signal = hashlib.file_digest(audio, "sha256").digest()
-                    timings = hashlib.sha256(labels.read_bytes()).digest()
-                    signature = signal, timings, offset
-                    order.append(signature)
-                    if signature not in analyzed and signature not in jobs:
-                        jobs[signature] = args
-                # Dispatch the long clips first, then assemble the results in
-                # corpus order so the training examples and model are unchanged.
-                scheduled = sorted(jobs, key=lambda signature: jobs[signature][0].stat().st_size, reverse=True)
-                for offset, (signature, result) in enumerate(zip(
-                    scheduled, pool.map(extract_clip, (jobs[key] for key in scheduled)), strict=True
-                ), 1):
-                    analyzed[signature] = result
-                    if offset % 25 == 0:
-                        emit("Analyzing pitch, spectrum and aperiodicity with WORLD",
-                             done=start + offset, total=len(clips))
-                for signature in order:
-                    result = analyzed[signature]
-                    for column, values in zip(parts, result, strict=True):
-                        column.append(values)
-                reused += len(group) - len(scheduled)
-                emit("Analyzing pitch, spectrum and aperiodicity with WORLD",
-                     done=start + len(group), total=len(clips), reused=reused)
-    staging = cache.with_suffix(".part.npz")
-    np.savez(staging, symbols=symbols, **{name: np.concatenate(part) for name, part in zip(
-        ("phones", "duration", "frames", "position", "acoustic"), parts, strict=True
-    )})
-    staging.replace(cache)
-
-
-def regress(method, x, y, leaf_size):
-    if method == "world-rf":
-        model = RandomForestRegressor(n_estimators=16, max_features=0.75, min_samples_leaf=leaf_size,
-                                      n_jobs=4, random_state=23)
-        model.fit(x, y)
-        # NVDA predicts only a few frames per phone, so thread startup dominates.
-        return model.set_params(n_jobs=1)
-    return DecisionTreeRegressor(min_samples_leaf=leaf_size, random_state=23).fit(x, y)
-
-
-def fit_world(work, cache, method):
-    with np.load(cache, allow_pickle=False) as archive:
-        symbols = archive["symbols"].tolist()
-        phones, duration = archive["phones"], archive["duration"]
-        frames, position, acoustic = archive["frames"], archive["position"], archive["acoustic"]
-    size = len(symbols)
-    duration_models, acoustic_models = {}, {}
-    rng = np.random.default_rng(23)
-    for phone, symbol in enumerate(symbols):
-        labels = np.flatnonzero(phones[:, 1] == phone)
-        selected = np.flatnonzero(frames[:, 1] == phone)
-        if not len(selected):
-            continue
-        if len(selected) > MAX_FRAMES_PER_PHONE:
-            selected = rng.choice(selected, MAX_FRAMES_PER_PHONE, replace=False)
-        if len(labels) > MAX_FRAMES_PER_PHONE:
-            labels = rng.choice(labels, MAX_FRAMES_PER_PHONE, replace=False)
-        x = predictors(frames[selected], size, position[selected])
-        target = acoustic[selected]
-        mean = target.mean(axis=0)
-        scale = np.maximum(target.std(axis=0), 0.02)
-        duration_models[phone] = regress(method, predictors(phones[labels], size), np.log(duration[labels]), 5)
-        acoustic_models[phone] = regress(method, x, (target - mean) / scale, 10), mean, scale
-        emit("Fitting WORLD acoustic and duration models", phone=symbol, done=phone + 1, total=size)
-    if not any(phone for phone in acoustic_models):
-        raise ValueError("WORLD needs aligned speech frames for training.")
-    staging = work / "world.part"
-    joblib.dump((symbols, duration_models, acoustic_models), staging)
-    staging.replace(work / "world.joblib")
-
-
-def build_world(work, aligned, method):
-    cache = aligned / "world-features.npz"
-    checkpoint(aligned, "Extracting WORLD acoustic features", lambda: extract_world(aligned, cache))
-    checkpoint(work, "Preparing Festival front end for WORLD", lambda: make_model_tree(work, aligned, "clunits"))
-    checkpoint(work, "Fitting the WORLD voice variant", lambda: fit_world(work, cache, method))
 
 
 def load_world_voice(work):
