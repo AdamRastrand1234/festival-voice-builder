@@ -489,6 +489,12 @@ def build_cg(work, aligned, method, profile):
 
 
 def random_forest_scripts(work, number):
+    packager = work / "bin/rf_post_build"
+    contents = packager.read_text(encoding="utf-8")
+    contents, changes = re.subn(r"(?m)^Ntimes=\d+$", f"Ntimes={number}", contents)
+    if changes != 1:
+        raise RuntimeError("Unsupported FestVox random forest packager.")
+    packager.write_text(contents, encoding="utf-8")
     for executable in ("wagon_rf", "wagon_rf_f0"):
         target = work / "bin" / executable
         source = FESTVOX / "src/clustergen" / executable
