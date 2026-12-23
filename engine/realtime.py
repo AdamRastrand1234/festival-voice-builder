@@ -14,8 +14,8 @@ from uuid import uuid4
 import wave
 
 from linguistics import Pronouncer, encode, scheme_string
-from voice import (RATE, WORLD_METHODS, check_wave, chunks, load_json, model_alignment,
-                   project_address, synthesize, variant_address, voice_settings)
+from voice import (CLUSTER_METHODS, RATE, WORLD_METHODS, check_wave, chunks, load_json, model_alignment,
+                   project_address, variant_address, voice_settings)
 
 
 class Festival:
@@ -127,7 +127,13 @@ def main(args):
             from world_voice import load_world_voice, speak_world
             loaded = load_world_voice(work)
             festival = Festival(work, hybrid_frontend(), heap=8000000)
-        elif method != "hts":
+        elif method in CLUSTER_METHODS:
+            from cluster_world import cluster_frontend, speak_cluster
+            festival = Festival(work, cluster_frontend(work, method, profile))
+        elif method == "hts":
+            from hts_voice import hts_frontend, speak_hts
+            festival = Festival(work, hts_frontend())
+        else:
             festival = Festival(work, voice_settings(work, method, profile))
         print(json.dumps({"ready": True}), flush=True)
         for line in sys.stdin:
@@ -145,10 +151,14 @@ def main(args):
                     elif method in WORLD_METHODS:
                         speak_world(work, request["text"], wav, source["language"], source["inventory"],
                                     loaded=loaded, frontend=festival.run, lookup=lookup)
-                    elif festival:
-                        speech(festival, work, request["text"], lookup, source["inventory"], wav)
+                    elif method in CLUSTER_METHODS:
+                        speak_cluster(work, method, profile, request["text"], wav, source["language"], source["inventory"],
+                                      frontend=festival.run, lookup=lookup)
+                    elif method == "hts":
+                        speak_hts(work, profile, request["text"], wav, source["language"], source["inventory"],
+                                  frontend=festival.run, lookup=lookup)
                     else:
-                        synthesize(work, method, profile, request["text"], wav, source["language"], source["inventory"])
+                        speech(festival, work, request["text"], lookup, source["inventory"], wav)
                     output = adjust_speech(wav, wav.with_name("adjusted.wav"), rate, pitch)
                     check_wave(output, minimum_frames=RATE // 100)
                     with output.open("rb") as audio:

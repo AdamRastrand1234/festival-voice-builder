@@ -28,8 +28,9 @@ CLUNIT_PROFILES = {"basic": 48, "standard": 30, "high": 20, "maximum": 12}
 CLUSTER_PROFILES = {"basic": (100, 320, 3), "standard": (55, 220, 5),
                     "high": (30, 150, 8), "maximum": (15, 105, 12)}
 UNIT_METHODS = ("clunits", "multisyn", "hybrid")
+CLUSTER_METHODS = ("cluster", "cluster-rf")
+PARAMETRIC_METHODS = (*CLUSTER_METHODS, "hts")
 WORLD_METHODS = ("world", "world-rf")
-LEGACY_METHODS = ("cluster", "cluster-rf", "hts")
 VERIFY_TEXT = {"sv": "Det är dags att börja. Här kommer en ny mening att lyssna på.",
                "en": "It is time to begin. Here is a new sentence to listen to."}
 ENVIRONMENT = {**os.environ, "ESTDIR": "/opt/fvb/est", "FESTVOXDIR": str(FESTVOX),
@@ -543,6 +544,9 @@ def synthesize(work, method, profile, text, destination, language, inventory):
     if method == "hts":
         from hts_voice import speak_hts
         return speak_hts(work, profile, text, destination, language, inventory)
+    if method in CLUSTER_METHODS:
+        from cluster_world import speak_cluster
+        return speak_cluster(work, method, profile, text, destination, language, inventory)
     if method in WORLD_METHODS:
         from world_voice import speak_world
         return speak_world(work, text, destination, language, inventory)
@@ -623,9 +627,7 @@ def model_alignment(address, work):
 
 
 def train(args):
-    method_steps = {"clunits": 3, "multisyn": 5, "hybrid": 4, "world": 3, "world-rf": 3}
-    if args.legacy_vocoder:
-        method_steps = {"cluster": 5, "cluster-rf": 5, "hts": 2}
+    method_steps = {"clunits": 3, "multisyn": 5, "hybrid": 4, "cluster": 5, "cluster-rf": 5, "hts": 2}
     if args.method not in method_steps:
         raise ValueError("This training method is unavailable for the selected alignment backend.")
     training = TrainingProgress(5 + bool(args.alignment) + method_steps[args.method] + 1)
@@ -652,7 +654,7 @@ def train_variant(args, training):
         training.advance()
     if args.method == "clunits":
         build_clunits(work, aligned, args.profile)
-    elif args.method in {"cluster", "cluster-rf"}:
+    elif args.method in CLUSTER_METHODS:
         build_cg(work, aligned, args.method, args.profile)
     elif args.method == "multisyn":
         from multisyn import build_multisyn
@@ -663,9 +665,6 @@ def train_variant(args, training):
     elif args.method == "hts":
         from hts_voice import build_hts
         build_hts(work, aligned, args.profile)
-    elif args.method in WORLD_METHODS:
-        from world_voice import build_world
-        build_world(work, aligned, args.method)
     source = load_json(aligned / "source.json")
     sentence = args.check_text or VERIFY_TEXT.get(args.language)
     if not sentence:
@@ -675,9 +674,11 @@ def train_variant(args, training):
                          source["inventory"])
     if args.proof:
         shutil.copyfile(work / "verified.wav", args.proof)
-    record_json(work / "model.json", {"method": args.method, "profile": args.profile,
-                "aligner": "mfa",
-                "language": args.language, "metrics": metrics, "clips": len(source["files"])})
+    model = {"method": args.method, "profile": args.profile, "aligner": "mfa",
+             "language": args.language, "metrics": metrics, "clips": len(source["files"])}
+    if args.method in PARAMETRIC_METHODS:
+        model["vocoder"] = "world"
+    record_json(work / "model.json", model)
     emit("Trained voice produced a valid WAV", **metrics, clips=len(source["files"]), percent=100)
 
 
@@ -738,12 +739,11 @@ def command_line():
     for name in ("train", "speak", "units", "remove"):
         command = commands.add_parser(name)
         command.add_argument("voice")
-        command.add_argument("method", choices=(*UNIT_METHODS, *WORLD_METHODS, *LEGACY_METHODS))
+        methods = (*UNIT_METHODS, *PARAMETRIC_METHODS)
+        command.add_argument("method", choices=methods if name == "train" else (*methods, *WORLD_METHODS))
         command.add_argument("profile", choices=("maximum",) if name == "train" else CLUNIT_PROFILES)
         command.add_argument("--generation")
         if name == "train":
-            command.add_argument("--legacy-vocoder", action="store_true",
-                                 help="Train an original vocoder for comparison, using MFA alignment.")
             command.add_argument("language")
             command.add_argument("clips", type=Path)
             command.add_argument("wavs", type=Path)

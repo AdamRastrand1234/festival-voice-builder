@@ -7,7 +7,6 @@ import os
 from pathlib import Path
 import tempfile
 import time
-import wave
 
 import joblib
 import numpy as np
@@ -17,12 +16,12 @@ from sklearn.tree import DecisionTreeRegressor
 
 from hybrid import hybrid_frontend, phones_from_file, read_pcm, scheme_dump
 from linguistics import Pronouncer, VOICELESS, base_sound, encode, scheme_string
-from voice import RATE, check_wave, checkpoint, chunks, emit, load_json, make_model_tree, tool
+from voice import RATE, checkpoint, chunks, emit, load_json, make_model_tree, tool
+from world_vocoder import FFT_SIZE, pcm16, stabilize_f0, write_wave
 
 FRAME_MS = 5.0
 FRAME_SECONDS = FRAME_MS / 1000
 SPECTRAL_SIZE = 48
-FFT_SIZE = pyworld.get_cheaptrick_fft_size(RATE, 55.0)
 MAX_FRAMES_PER_PHONE = 16000
 MAX_TRAINING_FRAMES = 400000
 
@@ -218,19 +217,14 @@ def render(phones, loaded, inventory):
             parameters[select, 2] = -30
     unvoiced = {0, *[index[phone] for ipa, phone in inventory.items() if base_sound(ipa) in VOICELESS]}
     voiced = (parameters[:, 0] >= 0.5) & ~np.isin(labels, list(unvoiced))
-    log_pitch = parameters[:, 1:2]
-    voiced_weight = smooth(voiced[:, None].astype(float))[:, 0]
-    log_pitch = smooth(log_pitch * voiced[:, None])[:, 0] / np.maximum(voiced_weight, 0.001)
-    f0 = np.where(voiced, np.exp(np.clip(log_pitch, np.log(55), np.log(650))), 0.0)
+    f0 = stabilize_f0(np.where(voiced, np.exp(np.clip(parameters[:, 1], np.log(55), np.log(650))), 0.0))
     spectral = np.ascontiguousarray(smooth(parameters[:, 2:2 + SPECTRAL_SIZE]))
     noise = np.ascontiguousarray(smooth(parameters[:, 2 + SPECTRAL_SIZE:]).clip(-60, 0))
     envelope = pyworld.decode_spectral_envelope(spectral, RATE, FFT_SIZE)
     aperiodicity = pyworld.decode_aperiodicity(noise, RATE, FFT_SIZE)
     waveform = pyworld.synthesize(f0, envelope, aperiodicity, RATE, frame_period=FRAME_MS)
-    if not np.isfinite(waveform).all():
-        raise RuntimeError("WORLD produced invalid audio samples.")
     # Preserve recorded dynamics while avoiding clipping on loud phrases.
-    return np.rint(waveform * (31000 / max(1.0, np.max(np.abs(waveform))))).astype("<i2").tobytes()
+    return pcm16(waveform, scale=31000)
 
 
 def speak_world(work, text, destination, language, phone_inventory, *, loaded=None, frontend=None, lookup=None):
@@ -240,7 +234,6 @@ def speak_world(work, text, destination, language, phone_inventory, *, loaded=No
     fitted = {symbols[i] for i in models}
     inventory = {ipa: phone for ipa, phone in phone_inventory.items() if phone in fitted}
     lookup = lookup or Pronouncer(language)
-    destination.parent.mkdir(exist_ok=True, parents=True)
     with tempfile.TemporaryDirectory(prefix="world-", dir=work) as folder:
         folder = Path(folder)
         forms = [] if frontend else hybrid_frontend()
@@ -262,13 +255,6 @@ def speak_world(work, text, destination, language, phone_inventory, *, loaded=No
             script = folder / "text.scm"
             script.write_text("\n".join(forms) + "\n", encoding="ascii")
             tool(work, f"prepare-WORLD-{folder.name}", "festival", "--heap", "8000000", "-b", script)
-        staged = destination.with_suffix(".part")
-        with wave.open(str(staged), "wb") as target:
-            target.setparams((1, 2, RATE, 0, "NONE", "not compressed"))
-            for number, path in enumerate(label_paths):
-                if number:
-                    target.writeframes(b"\0" * (RATE // 12 * 2))
-                target.writeframes(render(phones_from_file(path), loaded, inventory))
-        metrics = check_wave(staged, minimum_frames=RATE // 100 if frontend else RATE // 4)
-        staged.replace(destination)
+        audio = (render(phones_from_file(path), loaded, inventory) for path in label_paths)
+        metrics = write_wave(destination, audio, pause=RATE // 12, minimum_frames=RATE // 100 if frontend else RATE // 4)
     return {**metrics, "elapsed": round(time.monotonic() - began, 3), "sentences": len(label_paths)}

@@ -1,12 +1,12 @@
-"""Fit context-dependent explicit-duration HMMs and synthesize with hts_engine."""
+"""Fit context-dependent explicit-duration HMMs and generate HTS parameters for WORLD."""
 
 from collections import defaultdict
 from pathlib import Path
 import re
 import struct
+import subprocess
 import tempfile
 import time
-import wave
 
 import numpy as np
 
@@ -262,15 +262,43 @@ def build_hts(work, aligned, profile):
     checkpoint(work, "Training explicit-duration HMMs for HTS synthesis", train)
 
 
-def speak_hts(work, profile, text, destination, language, phone_inventory):
-    from hybrid import phones_from_file, scheme_dump
-    from voice import RATE, check_wave, chunks, tool
+def hts_frontend():
+    from hybrid import scheme_dump
+
+    return ['(load "festvox/build_clunits.scm")', "(voice_kal_diphone_custom)", scheme_dump()]
+
+
+def render_hts(work, phonetic, task):
+    from hybrid import phones_from_file
+    from voice import RATE, tool
+    from world_vocoder import render_mel_cepstrum
+
+    phones = ["pau", *[row[0] for row in phones_from_file(phonetic)], "pau"]
+    label = phonetic.with_suffix(".lab")
+    label.write_text("\n".join(f"L={before}/C={center}/R={after}/" for before, center, after in
+                               zip(phones[:-2], phones[1:-1], phones[2:], strict=True)) + "\n", encoding="ascii")
+    spectrum, pitch = (phonetic.with_suffix(suffix) for suffix in (".mcp", ".lf0"))
+    command = ("hts_engine", "-m", work / "recorded.htsvoice", "-jm", "0.65",
+               "-om", spectrum, "-of", pitch, label)
+    if task:
+        tool(work, task, *command)
+    else:
+        subprocess.run(command, cwd=work, capture_output=True, check=True, timeout=9)
+    log_pitch = np.fromfile(pitch, dtype=np.float32)
+    f0 = np.where(log_pitch > 0, np.exp(np.clip(log_pitch, np.log(50), np.log(650))), 0.0)
+    mcep = np.fromfile(spectrum, dtype=np.float32).reshape(-1, MCEP)
+    return render_mel_cepstrum(f0, mcep, 1000 * FRAME_PERIOD / RATE)
+
+
+def speak_hts(work, profile, text, destination, language, phone_inventory, *, frontend=None, lookup=None):
+    from voice import RATE, chunks, tool
+    from world_vocoder import write_wave
 
     began = time.monotonic()
-    lookup = Pronouncer(language)
+    lookup = lookup or Pronouncer(language)
     with tempfile.TemporaryDirectory(prefix="hts-", dir=work) as temporary:
         temporary = Path(temporary)
-        forms = ['(load "festvox/build_clunits.scm")', "(voice_kal_diphone_custom)", scheme_dump()]
+        forms = [] if frontend else hts_frontend()
         phonetic_files = []
         for sentence in chunks(text):
             encoded, entries, _ = encode(sentence, lookup, phone_inventory)
@@ -282,26 +310,13 @@ def speak_hts(work, profile, text, destination, language, phone_inventory):
                              f"{scheme_string(str(labels))})")
         if not phonetic_files:
             raise ValueError("Enter text with at least one pronounceable word.")
-        script = temporary / "text.scm"
-        script.write_text("\n".join(forms) + "\n", encoding="ascii")
-        tool(work, f"prepare-hts-labels-{temporary.name}", "festival", "-b", script)
-        speech = temporary / "generated.wav"
-        with wave.open(str(speech), "wb") as target:
-            target.setparams((1, 2, RATE, 0, "NONE", "not compressed"))
-            for number, phonetic in enumerate(phonetic_files):
-                phones = ["pau", *[row[0] for row in phones_from_file(phonetic)], "pau"]
-                label = phonetic.with_suffix(".lab")
-                label.write_text("\n".join(f"L={before}/C={center}/R={after}/" for before, center, after in
-                                          zip(phones[:-2], phones[1:-1], phones[2:], strict=True)) + "\n",
-                                 encoding="ascii")
-                audio = phonetic.with_suffix(".wav")
-                tool(work, f"synthesize-hts-{temporary.name}-{number}", "hts_engine",
-                     "-m", work / "recorded.htsvoice", "-jm", "0.65", "-b", "0.15", "-ow", audio, label)
-                with wave.open(str(audio), "rb") as source:
-                    target.writeframes(source.readframes(source.getnframes()))
-        metrics = check_wave(speech)
-        destination.parent.mkdir(exist_ok=True, parents=True)
-        staging = destination.with_suffix(".part")
-        staging.write_bytes(speech.read_bytes())
-        staging.replace(destination)
+        if frontend:
+            frontend(forms, timeout=9)
+        else:
+            script = temporary / "text.scm"
+            script.write_text("\n".join(forms) + "\n", encoding="ascii")
+            tool(work, f"prepare-hts-labels-{temporary.name}", "festival", "-b", script)
+        audio = (render_hts(work, phonetic, None if frontend else f"synthesize-hts-{temporary.name}-{number}")
+                 for number, phonetic in enumerate(phonetic_files))
+        metrics = write_wave(destination, audio, minimum_frames=RATE // 100 if frontend else RATE // 4)
     return {**metrics, "elapsed": round(time.monotonic() - began, 3), "sentences": len(phonetic_files)}

@@ -26,14 +26,14 @@ METHODS = {
     "clunits": {"name": "CLUNITS / Cluster Unit Selection", "family": "Unit Selection", "units": True},
     "multisyn": {"name": "Multisyn Unit Selection", "family": "Unit Selection", "units": True},
     "hybrid": {"name": "Hybrid Unit Selection", "family": "Unit Selection", "units": True},
-    "world": {"name": "WORLD / Decision Tree", "family": "WORLD", "units": False},
-    "world-rf": {"name": "WORLD / Random Forest", "family": "WORLD", "units": False},
+    "cluster": {"name": "Standard ClusterGen", "family": "ClusterGen", "units": False},
+    "cluster-rf": {"name": "Random Forest ClusterGen", "family": "ClusterGen", "units": False},
+    "hts": {"name": "HMM / HTS", "family": "HMM / HTS", "units": False},
 }
 SYNTHESIS_METHODS = {
     **METHODS,
-    "cluster": {"name": "Standard ClusterGen", "family": "ClusterGen", "units": False, "legacy": True},
-    "cluster-rf": {"name": "Random Forest ClusterGen", "family": "ClusterGen", "units": False, "legacy": True},
-    "hts": {"name": "HMM / HTS", "family": "HMM / HTS", "units": False, "legacy": True},
+    "world": {"name": "WORLD / Decision Tree", "family": "WORLD", "units": False, "legacy": True},
+    "world-rf": {"name": "WORLD / Random Forest", "family": "WORLD", "units": False, "legacy": True},
 }
 LANGUAGE_CHECKS = {
     "bg": "Сега започваме. Това е ново изречение, което можете да чуете.",
@@ -495,7 +495,7 @@ class Projects:
                            "language": data["language"], "aligner": "mfa", "installed": bool(old and old.get("installed"))}
                 if key in force:
                     variant["generation"] = job_id or new_id()
-                elif METHODS[method]["units"]:
+                else:
                     variant["generation"] = "mfa"
                 project["variants"][key] = variant
                 self.save(project)
