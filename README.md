@@ -8,7 +8,7 @@ That is the idea behind Festival Voice Builder. Upload an audio file, choose **B
 
 1. Select **Code → Download ZIP** on GitHub and extract the entire ZIP into its own folder on a local drive.
 2. Run **`install.bat`**. The first installation needs an internet connection and downloads the required components into that folder, including Festival, Klang Pianissimo, and a separate portable copy of NVDA. If a download is interrupted, run `install.bat` again to resume it.
-3. When installation is complete, run **`run.bat`** to open the app in your default browser. If an older installation is missing the MFA and WORLD setup, the launcher prepares it before opening the app. A download is needed only if the speech runtime is missing or damaged. Run `install.bat` to restore other missing components.
+3. When installation is complete, run **`run.bat`** to open the app in your default browser. The launcher installs missing speech runtime components, including Vocos, when you first run an older installation after updating. This setup needs an internet connection. Run `install.bat` to restore other missing components.
 4. Choose **New Voice**, upload a recording, and select **Build Voice**. After training, you can compare variants in **Type & Talk** and download the audio as WAV files.
 
 The app is intended for Windows 11 and Windows 10 version 2004 or later, on x64. Installation was tested on Windows 11. Allow at least 15 GB of free space for installation and more for larger voice projects.
@@ -31,11 +31,11 @@ If you are updating an older installation, run `install.bat` once to install the
 
 ## Voice variants and NVDA
 
-You can train variants of the same voice project with CLUNITS, Multisyn, Hybrid Unit Selection, Standard ClusterGen, Random Forest ClusterGen, and HMM / HTS. Each method trains one variant at Maximum Quality. Both ClusterGen methods and HMM / HTS generate their own acoustic parameters and use WORLD for waveform synthesis. WORLD filters brief pitch jumps within voiced spans and preserves pauses and unvoiced consonants.
+You can train variants of the same voice project with CLUNITS, Multisyn, Hybrid Unit Selection, Standard ClusterGen, Random Forest ClusterGen, and HMM / HTS. Each method trains one variant at Maximum Quality. Both ClusterGen methods and HMM / HTS use [Vocos](https://huggingface.co/charactr/vocos-mel-24khz) for waveform synthesis. The app builds Vocos input from each model's predicted F0 and mel-cepstra. The model runs locally on the CPU and the app returns 22,050 Hz WAV audio.
 
-All training methods share phone timings from Montreal Forced Aligner (MFA). In each of the 25 supported languages, MFA trains locally on the prepared clips using the same eSpeak NG pronunciations that Festival uses for text input. Clips with usable alignments are reused across variants. Run `stop.bat` before updating an existing installation with `install.bat` to install MFA and WORLD in its Linux guest. Rebuild previously trained voices to use MFA timing.
+All training methods share phone timings from Montreal Forced Aligner (MFA). In each of the 25 supported languages, MFA trains locally on the prepared clips using the same eSpeak NG pronunciations that Festival uses for text input. Clips with usable alignments are reused across variants. Run `stop.bat` before updating an existing installation with `install.bat`. Rebuild previously trained voices to use MFA timing.
 
-Existing ClusterGen and HMM / HTS models use WORLD when you play them back. ClusterGen uses Wagon's parallel split scoring and a shorter diagnostic report for pause spectra. It fits the models on the full training frames with their original settings.
+Existing ClusterGen and HMM / HTS models use Vocos for new speech after the runtime update. ClusterGen uses Wagon's parallel split scoring and a shorter diagnostic report for pause spectra. It fits the models on the full training frames with their original settings.
 
 Use **Voice Settings → Manage Variants** to enable completed variants for **Festival Speech Synthesizer** in NVDA. In NVDA, **Voice** selects the project and **Variant** selects the trained model by method. Models trained with earlier quality settings show their original quality label. **Delete Voice** in the web interface removes the project and all its variants. The [quick-start guide](START-HERE.txt) explains how to install the add-on in the portable copy of NVDA.
 

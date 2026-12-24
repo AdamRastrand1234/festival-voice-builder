@@ -22,7 +22,7 @@ from .transcribe import read_json, write_json
 
 OPENER = build_opener(ProxyHandler({}))
 LOOPBACK = re.compile(r"http://127\.0\.0\.1:[0-9]{1,5}\Z")
-SPEECH_READY = RUNTIME / "vm/speech-v1"
+SPEECH_READY = RUNTIME / "vm/speech-v2"
 RUNTIME_FILES = (
     "python-packages/fastapi/__init__.py", "python-packages/uvicorn/__init__.py",
     "python-packages/numpy/__init__.py", "python-packages/scipy/__init__.py",
@@ -33,7 +33,7 @@ RUNTIME_FILES = (
     "python-packages/torch/lib/torch_cpu.dll",
     "python-packages/paramiko/__init__.py", "python-packages/pycdlib/__init__.py",
     "vm/qemu/qemu-system-x86_64.exe", "vm/qemu/qemu-img.exe", "vm/qemu/share/edk2-x86_64-code.fd",
-    "vm/base.img", "vm/base.sha256", "vm/disk.qcow2", "vm/uefi-vars.fd", "vm/seed.iso", "vm/ready", "vm/speech-v1",
+    "vm/base.img", "vm/base.sha256", "vm/disk.qcow2", "vm/uefi-vars.fd", "vm/seed.iso", "vm/ready", "vm/speech-v2",
     "vm/control.key", "vm/guest-host.key", "vm/share-host.key",
     "nvda/bin/nvda_noUIAccess.exe", "nvda/bin/library.zip", "nvda/connection.json",
 )
@@ -160,7 +160,7 @@ def prepare_guest(data):
 
     if endpoint_ready(data):
         stop_idle_worker(data, "Festival has active jobs. Prepare the engine when they finish.")
-    print("Preparing Festival, WORLD and Montreal Forced Aligner in the local engine", flush=True)
+    print("Preparing Festival, Vocos and Montreal Forced Aligner in the local engine", flush=True)
     provision()
 
 

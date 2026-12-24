@@ -1,4 +1,4 @@
-"""Send the native ClusterGen parameter track to WORLD instead of MLSA."""
+"""Render native ClusterGen parameter tracks with Vocos."""
 
 from pathlib import Path
 import tempfile
@@ -7,7 +7,7 @@ import time
 from hts_voice import track
 from linguistics import Pronouncer, encode, scheme_string
 from voice import RATE, chunks, tool, voice_settings
-from world_vocoder import render_mel_cepstrum, write_wave
+from vocos_vocoder import render_mel_cepstrum, write_wave
 
 
 def cluster_frontend(work, method, profile):
@@ -23,7 +23,7 @@ def render_track(path):
 def speak_cluster(work, method, profile, text, destination, language, inventory, *, frontend=None, lookup=None):
     began = time.monotonic()
     lookup = lookup or Pronouncer(language)
-    with tempfile.TemporaryDirectory(prefix="cluster-world-", dir=work) as temporary:
+    with tempfile.TemporaryDirectory(prefix="cluster-voice-", dir=work) as temporary:
         temporary = Path(temporary)
         forms = [] if frontend else cluster_frontend(work, method, profile)
         tracks = []

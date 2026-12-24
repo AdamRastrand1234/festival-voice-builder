@@ -1,4 +1,4 @@
-"""Fit context-dependent explicit-duration HMMs and generate HTS parameters for WORLD."""
+"""Fit context-dependent explicit-duration HMMs and generate HTS parameters for Vocos."""
 
 from collections import defaultdict
 from pathlib import Path
@@ -271,7 +271,7 @@ def hts_frontend():
 def render_hts(work, phonetic, task):
     from hybrid import phones_from_file
     from voice import RATE, tool
-    from world_vocoder import render_mel_cepstrum
+    from vocos_vocoder import render_mel_cepstrum
 
     phones = ["pau", *[row[0] for row in phones_from_file(phonetic)], "pau"]
     label = phonetic.with_suffix(".lab")
@@ -292,7 +292,7 @@ def render_hts(work, phonetic, task):
 
 def speak_hts(work, profile, text, destination, language, phone_inventory, *, frontend=None, lookup=None):
     from voice import RATE, chunks, tool
-    from world_vocoder import write_wave
+    from vocos_vocoder import write_wave
 
     began = time.monotonic()
     lookup = lookup or Pronouncer(language)

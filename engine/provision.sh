@@ -25,7 +25,7 @@ fi
 speech_runtime="$base/speech-v1"
 check_speech_runtime() {
     [[ -x "$speech_runtime/bin/python" && -x "$speech_runtime/bin/mfa" ]] &&
-        OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 "$speech_runtime/bin/python" -c 'import pyworld, sklearn' &&
+        OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 "$speech_runtime/bin/python" -c 'import numpy, scipy.signal, threadpoolctl, pip' &&
         PATH="$speech_runtime/bin:$PATH" OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 "$speech_runtime/bin/mfa" version
 }
 
@@ -50,11 +50,52 @@ if ! check_speech_runtime >/dev/null 2>&1; then
         mamba_action=(install --force-reinstall)
     fi
     "$base/bin/micromamba" "${mamba_action[@]}" --yes --no-rc --override-channels -c conda-forge \
-        -p "$speech_runtime" python=3.12 montreal-forced-aligner=3.3.10 pyworld=0.3.5 scikit-learn=1.7.2 'setuptools<81'
+        -p "$speech_runtime" python=3.12 montreal-forced-aligner=3.3.10 scipy threadpoolctl pip 'setuptools<81'
     check_speech_runtime
     "$base/bin/micromamba" clean --yes --all
 fi
-touch "$speech_runtime/.ready"
+vocos_dir="$base/vocos-v1"
+vocos_model="$vocos_dir/model.onnx"
+vocos_sha=54c5cb663571c9ace439e20fb43bce0b8948a992ee88eb8f7676d6ac19f376c0
+vocos_url=https://huggingface.co/audiojs/vocos-mel-24khz/resolve/4f5fad0af046227c42655d4b518081d42dd09015/vocos.fp16.onnx
+ort_wheel=onnxruntime-1.23.2-cp312-cp312-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl
+ort_sha=0f9b4ae77f8e3c9bee50c27bc1beede83f786fe1d52e99ac85aa8d65a01e9b77
+ort_url=https://files.pythonhosted.org/packages/ef/88/9cc25d2bafe6bc0d4d3c1db3ade98196d5b355c0b273e6a5dc09c5d5d0d5/$ort_wheel
+
+check_ort() {
+    "$speech_runtime/bin/python" -c 'import onnxruntime; assert onnxruntime.__version__ == "1.23.2"'
+}
+
+check_vocos_model() {
+    [[ -f "$vocos_model" ]] && printf '%s  %s\n' "$vocos_sha" "$vocos_model" | sha256sum --check --status
+}
+
+get_vocos_asset() {
+    local url="$1" destination="$2" digest="$3"
+    curl --fail --silent --show-error --location --retry 2 --connect-timeout 15 "$url" -o "$destination"
+    printf '%s  %s\n' "$digest" "$destination" | sha256sum --check
+}
+
+if ! check_ort >/dev/null 2>&1 || ! check_vocos_model; then
+    (
+        stage=$(mktemp -d "$base/.vocos-install.XXXXXX")
+        trap 'rm -rf -- "$stage"' EXIT
+        if ! check_ort >/dev/null 2>&1; then
+            get_vocos_asset "$ort_url" "$stage/$ort_wheel" "$ort_sha"
+            # The CPU inference API requires the existing NumPy and packaging
+            # runtime. Training and model tooling are not used in the guest.
+            "$speech_runtime/bin/python" -m pip install --disable-pip-version-check --no-deps "$stage/$ort_wheel"
+        fi
+        if ! check_vocos_model; then
+            get_vocos_asset "$vocos_url" "$stage/model.onnx" "$vocos_sha"
+            install -d "$vocos_dir"
+            mv -f -- "$stage/model.onnx" "$vocos_model"
+        fi
+    )
+fi
+check_ort
+check_vocos_model
+
 if "$runtime_only"; then
     exit
 fi

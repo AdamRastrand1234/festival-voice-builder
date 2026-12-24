@@ -2,7 +2,7 @@ FESTIVAL VOICE BUILDER
 
 1. On GitHub, select Code and then Download ZIP. Extract the entire ZIP into its own folder on a local Windows drive.
 2. Run install.bat. The first installation needs an internet connection and downloads programs and models from official sources. All components are stored in the folder you extracted. If a download is interrupted, run install.bat again to resume it.
-3. When installation is complete, run run.bat to open Festival Voice Builder in your default browser. An older installation can prepare its MFA and WORLD setup on the first launch. A download is needed only if the speech runtime is missing or damaged. Run install.bat to restore other missing components. Run the same launcher again if you close the browser tab.
+3. When installation is complete, run run.bat to open Festival Voice Builder in your default browser. The launcher installs missing speech runtime components, including Vocos, when you first run an older installation after updating. This setup needs an internet connection. Run install.bat to restore other missing components. Run the same launcher again if you close the browser tab.
 
 MOVING OR REMOVING THE APP
 
@@ -36,4 +36,4 @@ Pause and Cancel preserve completed transcription segments, analyses, and models
 
 Speech recognition uses Klang Pianissimo for every language setting. Pianissimo was trained for Swedish. Run install.bat after updating. Auto uses the FP16 model on a compatible NVIDIA GPU and the INT8 model on the CPU otherwise. Preparation settings also lets you choose the device. Festival uses eSpeak NG's pronunciation resources for phonemes. The voice sound comes from the training material and the synthesis method.
 
-HMM / HTS trains an .htsvoice model locally and synthesizes speech with the open-source hts_engine. Cambridge HTK in the web interface links to the university's registration and download pages. Accept Cambridge's license there and download its Linux/Unix archive for HTK 3.4.1. Import and install HTK builds the acoustic tools in the app's Ubuntu environment. Registration takes place directly with Cambridge.
+HMM / HTS trains an .htsvoice model locally. hts_engine generates the acoustic parameters, and Vocos produces the waveform for HMM / HTS and both ClusterGen methods. Cambridge HTK in the web interface links to the university's registration and download pages. Accept Cambridge's license there and download its Linux/Unix archive for HTK 3.4.1. Import and install HTK builds the acoustic tools in the app's Ubuntu environment. Registration takes place directly with Cambridge.

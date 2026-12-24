@@ -30,11 +30,6 @@ METHODS = {
     "cluster-rf": {"name": "Random Forest ClusterGen", "family": "ClusterGen", "units": False},
     "hts": {"name": "HMM / HTS", "family": "HMM / HTS", "units": False},
 }
-SYNTHESIS_METHODS = {
-    **METHODS,
-    "world": {"name": "WORLD / Decision Tree", "family": "WORLD", "units": False, "legacy": True},
-    "world-rf": {"name": "WORLD / Random Forest", "family": "WORLD", "units": False, "legacy": True},
-}
 LANGUAGE_CHECKS = {
     "bg": "Сега започваме. Това е ново изречение, което можете да чуете.",
     "hr": "Vrijeme je da počnemo. Evo nove rečenice za slušanje.",
@@ -221,7 +216,7 @@ class Projects:
                     prepared[key] = map_path(prepared[key])
             updated["prepared"] = prepared
         updated["variants"] = {key: {**variant, "proof": map_path(variant["proof"])} if variant.get("proof") else variant
-                               for key, variant in data["variants"].items() if variant["method"] in SYNTHESIS_METHODS}
+                               for key, variant in data["variants"].items() if variant["method"] in METHODS}
         if updated["default"] not in updated["variants"]:
             updated["default"] = None
         updated["presets"] = {name: available for name, keys in data["presets"].items()
@@ -664,7 +659,7 @@ def refresh_nvda(projects):
         for key, variant in project["variants"].items():
             if variant["state"] != "ready" or not variant["installed"]:
                 continue
-            choice = SYNTHESIS_METHODS[variant["method"]]["name"]
+            choice = METHODS[variant["method"]]["name"]
             if variant["profile"] != MAXIMUM_PROFILE:
                 choice = f"{choice} ({QUALITY[variant['profile']]})"
             installed[f"{project['id']}/{key}"] = {

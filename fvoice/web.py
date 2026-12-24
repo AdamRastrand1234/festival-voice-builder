@@ -21,7 +21,7 @@ from .jobs import Jobs
 from .media import DATA, ROOT, engine_command, linux_path, store_output_folder
 from .nvda_stream import realtime
 from .pianissimo import ASR_RUNTIME_VERSION, DEVICE_CHOICES, MODEL_ID, cuda_installed, model_available
-from .projects import (DEFAULT_MODEL, MAXIMUM_PROFILE, METHODS, QUALITY, SYNTHESIS_METHODS, Projects, build_variant_keys,
+from .projects import (DEFAULT_MODEL, MAXIMUM_PROFILE, METHODS, QUALITY, Projects, build_variant_keys,
                        check_id, entries, file_label, new_id, prepared_wavs, refresh_nvda, run_engine,
                        variant_args)
 from .transcribe import LANGUAGES, read_json, write_json
@@ -163,7 +163,7 @@ def interface():
 
 @app.get("/api/session")
 def session():
-    return {"app": "Festival Voice Builder", "token": TOKEN, "methods": SYNTHESIS_METHODS,
+    return {"app": "Festival Voice Builder", "token": TOKEN, "methods": METHODS,
             "legacyQualityLabels": {key: label for key, label in QUALITY.items() if key != MAXIMUM_PROFILE},
             "languages": LANGUAGES, "model": MODEL_ID, "asrAvailable": model_available(DEFAULT_MODEL),
             "asrRuntimeVersion": ASR_RUNTIME_VERSION, "cudaAvailable": cuda_installed(DEFAULT_MODEL),
@@ -321,9 +321,6 @@ def queue_work(id_: str, body: dict):
         variants = build_variant_keys(item.get("method") for item in body.get("variants", []))
         if not variants:
             raise ValueError("Select one or more available training methods.")
-        for key in variants:
-            if reason := METHODS[key.partition("/")[0]].get("blocked"):
-                raise ValueError(reason)
         retrain = set(build_variant_keys(body.get("retrain", [])))
         settings["variants"] = variants
         settings["retrain"] = [key for key in variants if key in retrain]

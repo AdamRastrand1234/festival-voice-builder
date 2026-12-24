@@ -14,7 +14,7 @@ from uuid import uuid4
 import wave
 
 from linguistics import Pronouncer, encode, scheme_string
-from voice import (CLUSTER_METHODS, RATE, WORLD_METHODS, check_wave, chunks, load_json, model_alignment,
+from voice import (CLUSTER_METHODS, PARAMETRIC_METHODS, RATE, check_wave, chunks, load_json, model_alignment,
                    project_address, variant_address, voice_settings)
 
 
@@ -118,17 +118,15 @@ def main(args):
     lookup = Pronouncer(source["language"])
     festival = None
     try:
+        if method in PARAMETRIC_METHODS:
+            from vocos_vocoder import load_vocos
+            load_vocos()
         if method == "hybrid":
             from hybrid import hybrid_frontend, load_hybrid_voice, speak_hybrid
             loaded = load_hybrid_voice(work)
             festival = Festival(work, hybrid_frontend(), heap=8000000)
-        elif method in WORLD_METHODS:
-            from hybrid import hybrid_frontend
-            from world_voice import load_world_voice, speak_world
-            loaded = load_world_voice(work)
-            festival = Festival(work, hybrid_frontend(), heap=8000000)
         elif method in CLUSTER_METHODS:
-            from cluster_world import cluster_frontend, speak_cluster
+            from cluster_voice import cluster_frontend, speak_cluster
             festival = Festival(work, cluster_frontend(work, method, profile))
         elif method == "hts":
             from hts_voice import hts_frontend, speak_hts
@@ -148,9 +146,6 @@ def main(args):
                     if method == "hybrid":
                         speak_hybrid(work, profile, request["text"], wav, source["language"], source["inventory"],
                                      loaded=loaded, frontend=festival.run, lookup=lookup)
-                    elif method in WORLD_METHODS:
-                        speak_world(work, request["text"], wav, source["language"], source["inventory"],
-                                    loaded=loaded, frontend=festival.run, lookup=lookup)
                     elif method in CLUSTER_METHODS:
                         speak_cluster(work, method, profile, request["text"], wav, source["language"], source["inventory"],
                                       frontend=festival.run, lookup=lookup)

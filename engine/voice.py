@@ -30,7 +30,6 @@ CLUSTER_PROFILES = {"basic": (100, 320, 3), "standard": (55, 220, 5),
 UNIT_METHODS = ("clunits", "multisyn", "hybrid")
 CLUSTER_METHODS = ("cluster", "cluster-rf")
 PARAMETRIC_METHODS = (*CLUSTER_METHODS, "hts")
-WORLD_METHODS = ("world", "world-rf")
 VERIFY_TEXT = {"sv": "Det är dags att börja. Här kommer en ny mening att lyssna på.",
                "en": "It is time to begin. Here is a new sentence to listen to."}
 ENVIRONMENT = {**os.environ, "ESTDIR": "/opt/fvb/est", "FESTVOXDIR": str(FESTVOX),
@@ -545,11 +544,8 @@ def synthesize(work, method, profile, text, destination, language, inventory):
         from hts_voice import speak_hts
         return speak_hts(work, profile, text, destination, language, inventory)
     if method in CLUSTER_METHODS:
-        from cluster_world import speak_cluster
+        from cluster_voice import speak_cluster
         return speak_cluster(work, method, profile, text, destination, language, inventory)
-    if method in WORLD_METHODS:
-        from world_voice import speak_world
-        return speak_world(work, text, destination, language, inventory)
     start = time.monotonic()
     voice = voice_settings(work, method, profile)
     lookup = Pronouncer(language)
@@ -677,7 +673,7 @@ def train_variant(args, training):
     model = {"method": args.method, "profile": args.profile, "aligner": "mfa",
              "language": args.language, "metrics": metrics, "clips": len(source["files"])}
     if args.method in PARAMETRIC_METHODS:
-        model["vocoder"] = "world"
+        model["vocoder"] = "vocos"
     record_json(work / "model.json", model)
     emit("Trained voice produced a valid WAV", **metrics, clips=len(source["files"]), percent=100)
 
@@ -739,8 +735,7 @@ def command_line():
     for name in ("train", "speak", "units", "remove"):
         command = commands.add_parser(name)
         command.add_argument("voice")
-        methods = (*UNIT_METHODS, *PARAMETRIC_METHODS)
-        command.add_argument("method", choices=methods if name == "train" else (*methods, *WORLD_METHODS))
+        command.add_argument("method", choices=(*UNIT_METHODS, *PARAMETRIC_METHODS))
         command.add_argument("profile", choices=("maximum",) if name == "train" else CLUNIT_PROFILES)
         command.add_argument("--generation")
         if name == "train":

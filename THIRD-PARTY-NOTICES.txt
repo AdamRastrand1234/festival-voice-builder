@@ -52,12 +52,15 @@ Cambridge University distributes HTK after registration under a separate license
 https://htk.eng.cam.ac.uk/register.shtml
 
 Speech training and synthesis in the Linux guest
-Montreal Forced Aligner and PyWORLD use the MIT License. Kaldi uses the Apache License 2.0. WORLD and scikit-learn use BSD-3-Clause. The guest installs these components from conda-forge, with license files in the installed packages.
+Montreal Forced Aligner uses the MIT License. Kaldi uses the Apache License 2.0. The guest installs these components from conda-forge, with license files in the installed packages.
 https://github.com/MontrealCorpusTools/Montreal-Forced-Aligner
 https://github.com/kaldi-asr/kaldi
-https://github.com/mmorise/World
-https://github.com/JeremyCCHsu/Python-Wrapper-for-World-Vocoder
-https://github.com/scikit-learn/scikit-learn
+
+Vocos and ONNX Runtime
+Vocos mel 24 kHz by Hubert Siuzdak and Charactr Inc., MIT. The guest uses audiojs's verified float16 ONNX export of the original checkpoint at a pinned revision. ONNX Runtime is distributed by Microsoft under the MIT License and runs the model on the CPU.
+https://huggingface.co/charactr/vocos-mel-24khz
+https://huggingface.co/audiojs/vocos-mel-24khz
+https://github.com/microsoft/onnxruntime
 
 Hybrid unit-selection method
 The implementation was informed by the context-dependent acoustic targets and spectral joining described in A. Espic, J. Yamagishi and S. King, CSTR's System for the Blizzard Challenge 2018. Festival Voice Builder uses its own acoustic model, recorded unit database and spectral overlap implementation.
