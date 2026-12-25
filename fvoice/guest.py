@@ -92,7 +92,9 @@ def guest_memory():
     status = (ctypes.c_uint64 * 8)()
     ctypes.cast(status, ctypes.POINTER(ctypes.c_uint32))[0] = ctypes.sizeof(status)
     if ctypes.WinDLL("kernel32").GlobalMemoryStatusEx(ctypes.byref(status)):
-        return min(8192, max(2048, int(status[1] / 1024**2) // 3))
+        total, available = (value // 1024**2 for value in status[1:3])
+        reserve = max(2048, total // 8)
+        return max(2048, min(total // 2, available - reserve))
     return 4096
 
 
@@ -225,7 +227,7 @@ class Guest:
             raise
 
     def start(self, cpu):
-        threads = max(2, min(os.cpu_count() or 2, 12))
+        threads = ctypes.WinDLL("kernel32").GetActiveProcessorCount(0xffff) or os.cpu_count() or 1
         network = (f"user,id=net,ipv6=off,hostfwd=tcp:127.0.0.1:{self.port}-:22,"
                    f"guestfwd=tcp:{SHARE_IP}:{SHARE_PORT}-chardev:files")
         if not self.online:
@@ -244,7 +246,8 @@ class Guest:
         ]
         with (VM / "qemu.log").open("ab") as log:
             self.process = subprocess.Popen(command, cwd=VM, stdin=subprocess.DEVNULL,
-                                            stdout=log, stderr=log, creationflags=flags())
+                                            stdout=log, stderr=log,
+                                            creationflags=flags() | subprocess.BELOW_NORMAL_PRIORITY_CLASS)
         self.job = lifetime_job(self.process.pid)
 
     def wait_for_ssh(self, check=None):

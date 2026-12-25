@@ -1,6 +1,7 @@
 """Fit context-dependent explicit-duration HMMs and generate HTS parameters for Vocos."""
 
 from collections import defaultdict
+from functools import partial
 from pathlib import Path
 import re
 import struct
@@ -9,8 +10,10 @@ import tempfile
 import time
 
 import numpy as np
+from threadpoolctl import threadpool_limits
 
 from linguistics import Pronouncer, encode, phonetic_features, scheme_string
+from resources import MIB, map_tasks
 
 STATES = 3
 MCEP = 25
@@ -39,61 +42,85 @@ def moments(values):
                  np.einsum("ij,ij->j", values, values, dtype=np.float64)]
 
 
-def observations(aligned, profile):
-    from voice import RATE, cg_features, emit, load_json, read_labels
-
-    features = cg_features(aligned)
-    source = load_json(aligned / "source.json")
+def empty_observations():
     duration = defaultdict(lambda: np.zeros(1 + STATES * 2))
     spectral = [defaultdict(lambda: np.zeros(1 + MCEP * len(WINDOWS) * 2)) for _ in range(STATES)]
     pitch = [defaultdict(lambda: np.zeros(2 + len(WINDOWS) * 2)) for _ in range(STATES)]
+    return duration, spectral, pitch
+
+
+def observations(aligned, profile):
+    from voice import cg_features, emit, load_json
+
+    features = cg_features(aligned)
+    source = load_json(aligned / "source.json")
+    duration, spectral, pitch = empty_observations()
     utterance_variances = []
-    for index, name in enumerate(source["files"], 1):
-        coeffs = track(features / "ccoefs" / (name + ".mcep"))
-        spectral_frames = deltas(coeffs[:, 3:3 + MCEP])
-        voiced = (coeffs[:, 2] >= 50) & (coeffs[:, 2] <= 500) & (coeffs[:, -1] > 5)
-        if voiced.any():
-            # Keep deltas within voiced spans, as required by the MSD stream.
-            voiced_positions = np.flatnonzero(voiced)
-            voiced_runs = np.split(voiced_positions, np.flatnonzero(np.diff(voiced_positions) != 1) + 1)
-            pitch_frames = np.zeros((len(coeffs), len(WINDOWS)))
-            for run in voiced_runs:
-                pitch_frames[run] = deltas(np.log(coeffs[run, 2:3]))
-        else:
-            pitch_frames = np.zeros((len(coeffs), len(WINDOWS)))
-        phones = read_labels(aligned / "lab" / (name + ".lab"))
-        names = ["pau", *["pau" if phone == "ssil" else phone for phone, _, _ in phones], "pau"]
-        speech = np.zeros(len(coeffs), dtype=bool)
-        state_times = np.asarray([float(line.split()[0]) for line in
-                                  (aligned / "lab" / (name + ".sl")).read_text().splitlines()
-                                  if len(line.split()) >= 4])
-        for i, (_, start, end) in enumerate(phones):
-            context = tuple(names[i:i + 3])
-            boundaries = state_times[(state_times > start + .0002) & (state_times < end - .0002)]
-            if len(boundaries) != STATES - 1:
-                # Short phones and silence can have fewer labeled states.
-                boundaries = np.linspace(start, end, STATES + 1)[1:-1]
-            edges = np.clip(np.round(np.r_[start, boundaries, end] * RATE / FRAME_PERIOD).astype(int),
-                            0, len(coeffs))
-            lengths = np.maximum(1, np.diff(edges))
-            if context[1] == "pau":
-                lengths = np.minimum(lengths, 18)
-            else:
-                speech[edges[0]:edges[-1]] = True
-            duration[context] += moments(lengths[None, :])
-            for state, (first, last) in enumerate(zip(edges[:-1], edges[1:], strict=True)):
-                if last <= first:
-                    continue
-                spectral[state][context] += moments(spectral_frames[first:last])
-                observed = pitch_frames[first:last][voiced[first:last]]
-                pitch[state][context] += np.r_[moments(observed), last - first]
-        if profile != "basic" and speech.sum() > 40:
-            utterance_variances.append(coeffs[speech, 3:3 + MCEP].var(axis=0))
-        if index % 100 == 0 or index == len(source["files"]):
-            emit("Estimating HMM statistics from aligned states", done=index, total=len(source["files"]))
+    operation = partial(clip_observations, aligned, features, profile)
+    with threadpool_limits(limits=1, user_api="blas"):
+        for index, (lengths, spectra, pitches, variance) in enumerate(
+                map_tasks(operation, source["files"], memory_per_worker=80 * MIB), 1):
+            for destination, values in zip((duration, *spectral, *pitch), (lengths, *spectra, *pitches), strict=True):
+                for context, totals in values.items():
+                    destination[context] += totals
+            if variance is not None:
+                utterance_variances.append(variance)
+            if index % 20 == 0 or index == len(source["files"]):
+                emit("Estimating HMM statistics from aligned states", done=index, total=len(source["files"]),
+                     unit="clips", checkpoint_fraction=0.6 * index / len(source["files"]))
     classes = {phone: phonetic_features(ipa).split()[1] + phonetic_features(ipa).split()[6]
                for ipa, phone in source["inventory"].items()}
     return duration, spectral, pitch, np.asarray(utterance_variances), classes
+
+
+def clip_observations(aligned, features, profile, name):
+    from voice import RATE, read_labels
+
+    duration, spectral, pitch = empty_observations()
+    coeffs = track(features / "ccoefs" / (name + ".mcep"))
+    spectral_frames = deltas(coeffs[:, 3:3 + MCEP])
+    voiced = (coeffs[:, 2] >= 50) & (coeffs[:, 2] <= 500) & (coeffs[:, -1] > 5)
+    if voiced.any():
+        # Keep deltas within voiced spans, as required by the MSD stream.
+        voiced_positions = np.flatnonzero(voiced)
+        voiced_runs = np.split(voiced_positions, np.flatnonzero(np.diff(voiced_positions) != 1) + 1)
+        pitch_frames = np.zeros((len(coeffs), len(WINDOWS)))
+        for run in voiced_runs:
+            pitch_frames[run] = deltas(np.log(coeffs[run, 2:3]))
+    else:
+        pitch_frames = np.zeros((len(coeffs), len(WINDOWS)))
+    phones = read_labels(aligned / "lab" / (name + ".lab"))
+    names = ["pau", *["pau" if phone == "ssil" else phone for phone, _, _ in phones], "pau"]
+    speech = np.zeros(len(coeffs), dtype=bool)
+    state_times = np.asarray([float(line.split()[0]) for line in
+                              (aligned / "lab" / (name + ".sl")).read_text().splitlines()
+                              if len(line.split()) >= 4])
+    intervals = np.asarray([(start, end) for _, start, end in phones]).reshape(-1, 2)
+    starts = np.searchsorted(state_times, intervals[:, 0] + .0002, side="right")
+    ends = np.searchsorted(state_times, intervals[:, 1] - .0002, side="left")
+    for i, (_, start, end) in enumerate(phones):
+        context = tuple(names[i:i + 3])
+        boundaries = state_times[starts[i]:ends[i]]
+        if len(boundaries) != STATES - 1:
+            # Short phones and silence can have fewer labeled states.
+            boundaries = np.linspace(start, end, STATES + 1)[1:-1]
+        edges = np.clip(np.round(np.r_[start, boundaries, end] * RATE / FRAME_PERIOD).astype(int),
+                        0, len(coeffs))
+        lengths = np.maximum(1, np.diff(edges))
+        if context[1] == "pau":
+            lengths = np.minimum(lengths, 18)
+        else:
+            speech[edges[0]:edges[-1]] = True
+        duration[context] += moments(lengths[None, :])
+        for state, (first, last) in enumerate(zip(edges[:-1], edges[1:], strict=True)):
+            if last <= first:
+                continue
+            spectral[state][context] += moments(spectral_frames[first:last])
+            observed = pitch_frames[first:last][voiced[first:last]]
+            pitch[state][context] += np.r_[moments(observed), last - first]
+
+    variance = coeffs[speech, 3:3 + MCEP].var(axis=0) if profile != "basic" and speech.sum() > 40 else None
+    return dict(duration), list(map(dict, spectral)), list(map(dict, pitch)), variance
 
 
 def questions(contexts, classes):
@@ -241,6 +268,10 @@ def write_voice(path, duration, spectral, pitch, variance):
     staging.replace(path)
 
 
+def fit_stream(task):
+    return fit_tree(*task)
+
+
 def build_hts(work, aligned, profile):
     from voice import checkpoint, emit, make_model_tree
 
@@ -249,12 +280,18 @@ def build_hts(work, aligned, profile):
     def train():
         duration, spectral, pitch, variance, classes = observations(aligned, profile)
         minimum, depth = PROFILES[profile]
-        emit("Clustering HMM duration and acoustic distributions")
-        durations = [fit_tree(duration, STATES, 2, classes, max(8, minimum // 15), depth, "duration")]
-        spectra = [fit_tree(rows, MCEP * len(WINDOWS), state, classes, minimum, depth, "spectrum")
-                   for state, rows in enumerate(spectral, 2)]
-        pitches = [fit_tree(rows, len(WINDOWS), state, classes, minimum, depth, "pitch")
-                   for state, rows in enumerate(pitch, 2)]
+        tasks = [(dict(duration), STATES, 2, classes, max(8, minimum // 15), depth, "duration")]
+        tasks.extend((dict(rows), MCEP * len(WINDOWS), state, classes, minimum, depth, "spectrum")
+                     for state, rows in enumerate(spectral, 2))
+        tasks.extend((dict(rows), len(WINDOWS), state, classes, minimum, depth, "pitch")
+                     for state, rows in enumerate(pitch, 2))
+        fitted = []
+        with threadpool_limits(limits=1, user_api="blas"):
+            for tree in map_tasks(fit_stream, tasks, memory_per_worker=160 * MIB):
+                fitted.append(tree)
+                emit("Fitting HTS distributions", done=len(fitted), total=len(tasks), unit="trees",
+                     checkpoint_fraction=0.6 + 0.3 * len(fitted) / len(tasks))
+        durations, spectra, pitches = fitted[:1], fitted[1:1 + STATES], fitted[1 + STATES:]
         write_voice(work / "recorded.htsvoice", durations, spectra, pitches, variance)
         emit("Fitted HTS distributions", duration_leaves=len(durations[0][2]),
              spectral_leaves=sum(len(item[2]) for item in spectra), f0_leaves=sum(len(item[2]) for item in pitches))

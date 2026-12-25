@@ -153,13 +153,11 @@ class Jobs:
             self.check(id_)
             work = self.jobs[id_]
             previous = work.get("stage")
-            work.update(stage=stage, done=done, total=total)
+            work.update(stage=stage, done=done, total=total, metrics=extra)
             if percent is not None:
                 work["percent"] = percent
-            if extra:
-                work["metrics"] = extra
-                if work["action"] == "build" and "variant" in extra:
-                    work["variant"] = extra["variant"]
+            if work["action"] == "build" and "variant" in extra:
+                work["variant"] = extra["variant"]
             instant = time.monotonic()
             if previous != stage or instant - self.last_write.get(id_, 0) > 0.45 or done == total:
                 self._save(work)

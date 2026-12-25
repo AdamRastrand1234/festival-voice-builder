@@ -73,7 +73,8 @@ class Pianissimo:
 
         options = onnxruntime.SessionOptions()
         options.log_severity_level = 3
-        options.intra_op_num_threads = max(1, min(8, (os.cpu_count() or 2) - 1))
+        options.intra_op_num_threads = os.cpu_count() or 1
+        options.add_session_config_entry("session.intra_op.allow_spinning", "0")
         return onnx_asr.load_model(path=directory, quantization=precision,
                                    sess_options=options, providers=providers)
 

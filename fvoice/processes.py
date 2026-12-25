@@ -9,13 +9,16 @@ from threading import Thread
 
 
 class JobProcess:
-    def __init__(self, command, *, stop_on_eof=False, input_pipe=False):
+    def __init__(self, command, *, stop_on_eof=False, input_pipe=False, background=False):
         self.stop_on_eof = stop_on_eof
         self.group = os.name != "nt" and not stop_on_eof
+        flags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
+        if background and os.name == "nt":
+            flags |= subprocess.BELOW_NORMAL_PRIORITY_CLASS
         self.process = subprocess.Popen(
             command, stdin=subprocess.PIPE if stop_on_eof or input_pipe else subprocess.DEVNULL,
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace",
-            start_new_session=self.group, creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
+            start_new_session=self.group, creationflags=flags,
         )
         self.output = Queue()
         self.reader = Thread(target=self._receive, daemon=True)
@@ -79,7 +82,7 @@ def run_progress(command, check=None, report=None, *, stop_on_eof=False):
     result, messages = {}, []
     if check:
         check()
-    with JobProcess(command, stop_on_eof=stop_on_eof) as process:
+    with JobProcess(command, stop_on_eof=stop_on_eof, background=True) as process:
         while line := process.read(check):
             try:
                 payload = json.loads(line)

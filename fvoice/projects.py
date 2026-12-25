@@ -510,7 +510,7 @@ class Projects:
                         if recognizer is None:
                             command = [sys.executable, "-m", "fvoice.transcribe", "--proof-session",
                                        "--model", DEFAULT_MODEL, "--device", project["device"]]
-                            recognizer = processes.enter_context(JobProcess(command, input_pipe=True))
+                            recognizer = processes.enter_context(JobProcess(command, input_pipe=True, background=True))
                         reading = read_proof(recognizer, proof, reference, check)
                         result["intelligibility"] = reading
                         accepted = reading["agreement"] >= MIN_PROOF_AGREEMENT

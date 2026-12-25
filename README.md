@@ -35,11 +35,11 @@ You can train variants of the same voice project with CLUNITS, Multisyn, Hybrid 
 
 All training methods share phone timings from Montreal Forced Aligner (MFA). In each of the 25 supported languages, MFA trains locally on the prepared clips using the same eSpeak NG pronunciations that Festival uses for text input. Clips with usable alignments are reused across variants. Run `stop.bat` before updating an existing installation with `install.bat`. Rebuild previously trained voices to use MFA timing.
 
-Existing ClusterGen and HMM / HTS models use Vocos for new speech after the runtime update. ClusterGen uses Wagon's parallel split scoring and a shorter diagnostic report for pause spectra. It fits the models on the full training frames with their original settings.
+Existing ClusterGen and HMM / HTS models use Vocos for new speech after the runtime update. Training uses the available CPU threads for independent work and limits memory-intensive stages to fit available RAM. On Windows, the training processes and engine run at reduced priority so other apps can take priority when they need CPU time. The two ClusterGen methods share prepared training data and show how many pitch and spectral trees have finished.
 
 Use **Voice Settings → Manage Variants** to enable completed variants for **Festival Speech Synthesizer** in NVDA. In NVDA, **Voice** selects the project and **Variant** selects the trained model by method. Models trained with earlier quality settings show their original quality label. **Delete Voice** in the web interface removes the project and all its variants. The [quick-start guide](START-HERE.txt) explains how to install the add-on in the portable copy of NVDA.
 
-Use **Cancel voice build** to stop training and keep completed checkpoints and variants. Closing the last Festival browser tab cancels active web jobs. In **Review Transcript**, you can edit clips across several pages and save the corrections together with **Save All**.
+Use **Cancel voice build** to stop training and keep completed checkpoints and variants. Random Forest can reuse completed trees when a build resumes with the same training inputs. Closing the last Festival browser tab cancels active web jobs. In **Review Transcript**, you can edit clips across several pages and save the corrections together with **Save All**.
 
 ## Portable installation
 

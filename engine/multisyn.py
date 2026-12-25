@@ -3,13 +3,13 @@
 from array import array
 from bisect import bisect_left
 from collections import Counter
-from concurrent.futures import ThreadPoolExecutor
+from functools import partial
 import math
-import os
 import subprocess
 import wave
 
 from linguistics import scheme_string
+from resources import MIB, map_tasks
 
 PROFILES = {"basic": (0.18, 0.18), "standard": (0.25, 0.25),
             "high": (0.44, 0.36), "maximum": (0.65, 0.48)}
@@ -54,17 +54,33 @@ def features(aligned, identifier):
     return identifier, rows
 
 
+def normalize_join_features(destination, norms, identifier):
+    raw = destination / f"{identifier}.raw"
+    lines = raw.read_text(encoding="ascii").splitlines()
+    with (destination / f"{identifier}.coef").open("w", encoding="ascii") as output:
+        output.write(f"EST_File Track\nDataType ascii\nNumFrames {len(lines)}\n"
+                     f"NumChannels {len(norms)}\nNumAuxChannels 0\nEqualSpace 0\nBreaksPresent true\n"
+                     "EST_Header_End\n")
+        for row in lines:
+            position, *values = row.split()
+            normalized = [max(-6, min(6, (float(value) - mean) / scale)) if value != "unvoiced"
+                          else -1.0 for value, (mean, scale) in zip(values, norms)]
+            # Festival reserves exactly -1 in the F0 channel for unvoiced frames.
+            if values[-1] != "unvoiced" and abs(normalized[-1] + 1.0) < 0.000002:
+                normalized[-1] = -1.00001
+            output.write(f"{position} 1 " + " ".join(f"{value:.6f}" for value in normalized) + "\n")
+    raw.unlink()
+
+
 def build_multisyn(work, aligned, profile):
-    from voice import (PREFIX, checkpoint, link, load_json, make_model_tree, require_files, tool, unit_features)
+    from voice import (PREFIX, checkpoint, emit, f0_features, link, load_json, make_model_tree, require_files, tool,
+                       unit_features)
 
     unit_features(aligned)
     files = load_json(aligned / "source.json")["files"]
 
     def signal():
-        f0 = aligned / "f0"
-        if any(not (f0 / (id_ + ".f0")).is_file() for id_ in files):
-            tool(aligned, "multisyn-F0", "sh", "bin/do_clustergen", "parallel", "f0")
-        require_files(aligned, files, "f0/%s.f0")
+        f0_features(aligned, files)
         tool(aligned, "multisyn-LPC-and-residual", "sh", "bin/do_build", "parallel", "do_lpc")
         require_files(aligned, files, "lpc/%s.lpc")
         require_files(aligned, files, "lpc/%s.res")
@@ -76,46 +92,36 @@ def build_multisyn(work, aligned, profile):
         link(work, aligned, "lpc")
         destination = work / "join"
         destination.mkdir(exist_ok=True)
-        workers = max(1, min(6, (os.cpu_count() or 2) - 1))
         accumulators = None
         coverage = Counter()
         for id_ in files:
             labs = label_segments(aligned / "lab" / (id_ + ".lab"))
             coverage.update((a[0], b[0]) for a, b in zip(labs, labs[1:]))
-        with ThreadPoolExecutor(max_workers=workers) as pool:
-            for offset in range(0, len(files), workers * 2):
-                for id_, rows in pool.map(lambda name: features(aligned, name), files[offset:offset + workers * 2]):
-                    if accumulators is None:
-                        accumulators = [[0.0, 0.0, 0] for _ in rows[0][1:]]
-                    with (destination / f"{id_}.raw").open("w", encoding="ascii") as output:
-                        for row in rows:
-                            output.write(" ".join(str(value) if value is not None else "unvoiced" for value in row) + "\n")
-                            for total, value in zip(accumulators, row[1:]):
-                                if value is not None:
-                                    total[0] += value
-                                    total[1] += value * value
-                                    total[2] += 1
+        for index, (id_, rows) in enumerate(map_tasks(partial(features, aligned), files,
+                                                     memory_per_worker=48 * MIB), 1):
+            if accumulators is None:
+                accumulators = [[0.0, 0.0, 0] for _ in rows[0][1:]]
+            with (destination / f"{id_}.raw").open("w", encoding="ascii") as output:
+                for row in rows:
+                    output.write(" ".join(str(value) if value is not None else "unvoiced" for value in row) + "\n")
+                    for total, value in zip(accumulators, row[1:]):
+                        if value is not None:
+                            total[0] += value
+                            total[1] += value * value
+                            total[2] += 1
+            if index % 20 == 0 or index == len(files):
+                emit("Extracting MultiSyn join features", done=index, total=len(files), unit="clips",
+                     checkpoint_fraction=0.45 * index / len(files))
         norms = []
         for total, square, count in accumulators:
             mean = total / max(1, count)
             scale = math.sqrt(max(1e-8, square / max(1, count) - mean * mean))
             norms.append((mean, scale))
-        for id_ in files:
-            raw = destination / f"{id_}.raw"
-            lines = raw.read_text(encoding="ascii").splitlines()
-            with (destination / f"{id_}.coef").open("w", encoding="ascii") as output:
-                output.write(f"EST_File Track\nDataType ascii\nNumFrames {len(lines)}\n"
-                             f"NumChannels {len(norms)}\nNumAuxChannels 0\nEqualSpace 0\nBreaksPresent true\n"
-                             "EST_Header_End\n")
-                for row in lines:
-                    position, *values = row.split()
-                    normalized = [max(-6, min(6, (float(value) - mean) / scale)) if value != "unvoiced"
-                                  else -1.0 for value, (mean, scale) in zip(values, norms)]
-                    # Festival reserves exactly -1 in the F0 channel for unvoiced frames.
-                    if values[-1] != "unvoiced" and abs(normalized[-1] + 1.0) < 0.000002:
-                        normalized[-1] = -1.00001
-                    output.write(f"{position} 1 " + " ".join(f"{value:.6f}" for value in normalized) + "\n")
-            raw.unlink()
+        normalize = partial(normalize_join_features, destination, norms)
+        for index, _ in enumerate(map_tasks(normalize, files, memory_per_worker=48 * MIB), 1):
+            if index % 20 == 0 or index == len(files):
+                emit("Normalizing MultiSyn join features", done=index, total=len(files), unit="clips",
+                     checkpoint_fraction=0.45 + 0.45 * index / len(files))
         definition = "\n".join(scheme_string(id_) for id_ in files)
         (work / "multisyn-list.scm").write_text(f"({definition})\n", encoding="ascii")
         inventory = set(phone for pair in coverage for phone in pair)

@@ -214,7 +214,15 @@ function renderJobs(jobs) {
     const current = $(`stage-${job.id}`);
     const progress = $(`progress-${job.id}`);
     const percentage = $(`percent-${job.id}`);
-    if (current) current.textContent = job.stage + (job.total ? ` (${job.done || 0} of ${job.total})` : "");
+    if (current) {
+      const method = job.variant && job.state === "running" && sessionState.methods[job.variant.split("/")[0]]?.name;
+      const variant = job.settings.variants?.indexOf(job.variant);
+      const stage = method && variant >= 0 && !job.stage.includes(method)
+        ? `${method} (${variant + 1}/${job.settings.variants.length}) · ${job.stage}` : job.stage;
+      const count = job.total > 0
+        ? ` · ${job.done ?? 0}/${job.total}${job.metrics?.unit ? " " + job.metrics.unit : ""}` : "";
+      current.textContent = stage + count;
+    }
     if (progress) {
       const percent = job.state === "completed" ? 100 : Number.isFinite(job.percent) ? job.percent :
         job.total > 0 ? 100 * (job.done || 0) / job.total :

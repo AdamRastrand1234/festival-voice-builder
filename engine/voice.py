@@ -2,6 +2,7 @@
 
 import argparse
 from array import array
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextvars import ContextVar
 import fcntl
 import hashlib
@@ -10,6 +11,7 @@ import math
 import os
 from pathlib import Path
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -18,6 +20,7 @@ import time
 import wave
 
 from linguistics import WORD, Pronouncer, encode, lexicon, phone_id, phoneset, scheme_string
+from resources import MIB, cpu_threads, festival_heap_memory, worker_count
 
 BASE = Path(os.environ.get("FVB_ENGINE_DATA", "/var/lib/fvb"))
 FESTVOX = Path("/opt/fvb/festvox")
@@ -30,6 +33,7 @@ CLUSTER_PROFILES = {"basic": (100, 320, 3), "standard": (55, 220, 5),
 UNIT_METHODS = ("clunits", "multisyn", "hybrid")
 CLUSTER_METHODS = ("cluster", "cluster-rf")
 PARAMETRIC_METHODS = (*CLUSTER_METHODS, "hts")
+CLUSTER_INPUTS = ("festival/utts_hmm", "festival/feats", "festival/disttabs")
 VERIFY_TEXT = {"sv": "Det är dags att börja. Här kommer en ny mening att lyssna på.",
                "en": "It is time to begin. Here is a new sentence to listen to."}
 ENVIRONMENT = {**os.environ, "ESTDIR": "/opt/fvb/est", "FESTVOXDIR": str(FESTVOX),
@@ -44,11 +48,11 @@ class TrainingProgress:
         self.in_checkpoint = False
         self.fraction = 0
 
-    def percent(self, done, total):
+    def percent(self, done, total, fraction=None):
         if self.in_checkpoint and total and done is not None:
             # Checkpoints can report several batches. Leave room for saving
             # and validating the checkpoint before crediting its completion.
-            self.fraction = max(self.fraction, min(0.9, done / total))
+            self.fraction = max(self.fraction, min(0.9, done / total if fraction is None else fraction))
         return 100 * (self.completed + self.fraction) / self.total
 
     def advance(self):
@@ -58,8 +62,9 @@ class TrainingProgress:
 
 def emit(stage, **fields):
     training = TRAINING_PROGRESS.get()
+    fraction = fields.pop("checkpoint_fraction", None)
     if training is not None and "percent" not in fields:
-        fields["percent"] = training.percent(fields.get("done"), fields.get("total"))
+        fields["percent"] = training.percent(fields.get("done"), fields.get("total"), fraction)
     print(json.dumps({"stage": stage, **fields}, ensure_ascii=True), flush=True)
 
 
@@ -85,25 +90,86 @@ def replace(path, before, after):
     path.write_text(text.replace(before, after), encoding="utf-8")
 
 
-def tool(work, name, *args, data=None, heap=4000000, workers=None, environment=None):
+def tool(work, name, *args, data=None, heap=4000000, workers=None, environment=None,
+         watch_trees=False, observe=None, quiet=False):
     log_dir = work / ".logs"
     log_dir.mkdir(exist_ok=True)
-    environment = {**ENVIRONMENT, "SIODHEAPSIZE": str(heap), **(environment or {})}
-    if workers is not None:
-        environment["FESTVOX_NUM_CPUS"] = str(workers)
+    if workers is None:
+        workers = cpu_threads()
+        if args[:2] in {("sh", "bin/do_build"), ("sh", "bin/do_clustergen")} and args[2:3] == ("parallel",):
+            operation = args[3]
+            memory = festival_heap_memory(heap) if operation in {"build_prompts", "build_utts"} else 32 * MIB
+            workers = worker_count(workers, memory_per_worker=memory)
+    environment = {**ENVIRONMENT, "SIODHEAPSIZE": str(heap), "FESTVOX_NUM_CPUS": str(workers),
+                   "OMP_NUM_THREADS": "1", "OPENBLAS_NUM_THREADS": "1", **(environment or {})}
+    if args[:2] in {("sh", "bin/do_build"), ("sh", "bin/do_clustergen")} and args[2:3] == ("parallel",):
+        scale_festvox_partitions(work / args[1])
     output = log_dir / f"{name}.txt"
     began = time.monotonic()
     with output.open("wb") as log:
-        result = subprocess.run(args, cwd=work, input=data, stderr=subprocess.STDOUT,
-                                stdout=log, env=environment)
+        if watch_trees:
+            status = run_tree_tool(args, work, log, environment, observe)
+        elif observe is not None:
+            with output.open(encoding="utf-8", errors="replace") as trace:
+                status = run_monitored(args, work, log, environment, lambda: observe(trace))
+        else:
+            status = subprocess.run(args, cwd=work, input=data, stderr=subprocess.STDOUT,
+                                    stdout=log, env=environment).returncode
     with output.open("rb") as log:
         log.seek(max(0, output.stat().st_size - 32768))
         tail = log.read().decode("utf-8", errors="replace")
     if re.search(r"^\s*Killed\s*$|:\s+\d+\s+Killed\s{2,}", tail, re.M):
         raise RuntimeError(f"{name} was stopped by the Linux engine. Free memory and resume from the last checkpoint.")
-    if result.returncode or re.search(r"SIOD ERROR|festival: fatal|Segmentation fault", tail, re.I):
-        raise RuntimeError(f"{name} failed ({result.returncode}):\n{tail[-3500:]}")
-    emit(name, seconds=round(time.monotonic() - began, 3))
+    if status or re.search(r"SIOD ERROR|festival: fatal|Segmentation fault|Festival tree training failed", tail, re.I):
+        raise RuntimeError(f"{name} failed ({status}):\n{tail[-3500:]}")
+    if not quiet:
+        emit(name, seconds=round(time.monotonic() - began, 3))
+
+
+def scale_festvox_partitions(script):
+    text = script.read_text(encoding="utf-8")
+    if "NR%16==" not in text:
+        return
+    text = text.replace("seq 0 15 | xargs", 'seq 0 "$((num_cpus - 1))" | xargs')
+    text = text.replace("NR%16==", 'NR%$FESTVOX_NUM_CPUS==')
+    text = text.replace("    $0 $ACTION $SPLITPROMPTFILE",
+                        '    if [ "$ACTION" = "process_utts" ]; then\n'
+                        '        export SIODHEAPSIZE="${FVB_PROCESS_UTTS_HEAP:-$SIODHEAPSIZE}"\n'
+                        '    fi\n'
+                        '    $0 $ACTION $SPLITPROMPTFILE')
+    script.write_text(text, encoding="utf-8")
+
+
+def run_tree_tool(args, work, log, environment, observe):
+    with tempfile.NamedTemporaryFile(mode="r", encoding="ascii", dir=work / ".logs") as events:
+        environment["FVB_TREE_PROGRESS"] = events.name
+        reporting_trees = False
+
+        def updates():
+            nonlocal reporting_trees
+            latest = {}
+            for line in events:
+                item = json.loads(line)
+                latest[item["stage"]] = item
+            reporting_trees = reporting_trees or bool(latest)
+            if observe is not None and not reporting_trees:
+                observe(None)
+            for item in latest.values():
+                emit(item.pop("stage"), **item)
+
+        return run_monitored(args, work, log, environment, updates)
+
+
+def run_monitored(args, work, log, environment, update):
+    with subprocess.Popen(args, cwd=work, stderr=subprocess.STDOUT, stdout=log, env=environment) as process:
+        while True:
+            try:
+                status = process.wait(timeout=0.5)
+            except subprocess.TimeoutExpired:
+                update()
+            else:
+                update()
+                return status
 
 
 def require_files(work, relative, prefix=None):
@@ -114,6 +180,26 @@ def require_files(work, relative, prefix=None):
                    or not (work / (prefix % item)).stat().st_size]
     if missing:
         raise RuntimeError(f"{len(missing)} required files are missing in {work.name}: {', '.join(missing[:8])}")
+
+
+def clip_output_progress(work, relative, files, stage, start=0, end=0.9):
+    template = work / relative
+    names = {template.name % identifier for identifier in files}
+    complete = set()
+    last = -1
+
+    def update(_trace):
+        nonlocal last
+        if template.parent.is_dir():
+            with os.scandir(template.parent) as entries:
+                complete.update(entry.name for entry in entries if entry.name in names and entry.name not in complete
+                                and entry.stat().st_size)
+        if len(complete) != last:
+            last = len(complete)
+            emit(stage, done=last, total=len(names), unit="clips",
+                 checkpoint_fraction=start + (end - start) * last / len(names))
+
+    return update
 
 
 def source_entries(manifest):
@@ -217,7 +303,7 @@ def checkpoint(work, step, operation, *, already_done=False):
 def prompt_batches(work, operation, files, destination, heap):
     prompts = work / "etc/txt.done.data"
     if len(files) <= 1200:
-        tool(work, operation, "sh", "bin/do_build", operation, heap=heap)
+        tool(work, operation, "sh", "bin/do_build", "parallel", operation, heap=heap)
         require_files(work, files, destination)
         return
     with prompts.open(encoding="ascii") as source:
@@ -227,7 +313,7 @@ def prompt_batches(work, operation, files, destination, heap):
             with (work / name).open("w", encoding="ascii") as target:
                 target.writelines(next(source) for _ in batch)
             checkpoint(work, f"{operation} batch {offset // 1200 + 1}",
-                       lambda: tool(work, operation + "-" + str(offset), "sh", "bin/do_build", operation,
+                       lambda: tool(work, operation + "-" + str(offset), "sh", "bin/do_build", "parallel", operation,
                                     name, heap=14000000))
             require_files(work, batch, destination)
             emit("Saving Festival utterances", done=offset + len(batch), total=len(files), step=operation)
@@ -237,7 +323,8 @@ def pitch_features(work):
     files = load_json(work / "source.json")["files"]
 
     def pitch():
-        tool(work, "pitchmarks", "sh", "bin/do_build", "parallel", "do_pm")
+        tool(work, "pitchmarks", "sh", "bin/do_build", "parallel", "do_pm",
+             observe=clip_output_progress(work, "pm/%s.pm", files, "Extracting pitchmarks"))
         require_files(work, files, "pm/%s.pm")
 
     checkpoint(work, "Extracting pitchmarks from the recordings", pitch,
@@ -249,10 +336,23 @@ def unit_features(work):
     pitch_features(work)
 
     def features():
-        tool(work, "mel-cepstra-for-joins", "sh", "bin/do_build", "parallel", "do_mcep")
+        tool(work, "mel-cepstra-for-joins", "sh", "bin/do_build", "parallel", "do_mcep",
+             observe=clip_output_progress(work, "mcep/%s.mcep", files, "Measuring join spectra"))
         require_files(work, files, "mcep/%s.mcep")
 
     checkpoint(work, "Extracting pitchmarks and unit-selection features", features)
+
+
+def f0_features(work, files):
+    def extract():
+        # FestVox otherwise creates this shared file from several overlapping
+        # prompt partitions at once. Calculate it once using the whole corpus.
+        tool(work, "pitch statistics", "sh", "bin/find_f0_stats", "etc/txt.done.data")
+        tool(work, "pitch contours", "sh", "bin/do_clustergen", "parallel", "f0",
+             observe=clip_output_progress(work, "f0/%s.f0", files, "Measuring pitch contours", end=0.4))
+        require_files(work, files, "f0/%s.f0")
+
+    checkpoint(work, "Extracting shared pitch contours", extract)
 
 
 def matching_acoustic_inputs(work, files):
@@ -279,24 +379,33 @@ def cg_features(aligned):
     pitch_features(aligned)
 
     def features():
+        f0_features(aligned, files)
         for directory in ("bin", "etc", "festvox"):
             shutil.copytree(aligned / directory, work / directory, dirs_exist_ok=True)
-        for directory in ("f0", "pm_unfilled"):
-            (work / directory).mkdir(exist_ok=True)
         for directory in ("wav", "lab", "pm", "festival/utts"):
             link(work, aligned, directory)
+        if (work / "f0").is_dir() and not (work / "f0").is_symlink():
+            # Older partial checkpoints may already contain the previous F0
+            # outputs. Finish those in the same directory.
+            tool(work, "pitch contours", "sh", "bin/do_clustergen", "parallel", "f0")
+        else:
+            link(work, aligned, "f0")
+        (work / "pm_unfilled").mkdir(exist_ok=True)
         script = work / "bin/do_clustergen"
         replace(script, "analysis -nmsg -mcep", "analysis -fftl 1024 -nmsg -mcep")
         for step in ("generate_statenames", "generate_filters"):
             tool(work, step, "sh", "bin/do_clustergen", step)
-        steps = ("f0", "mcep", "voicing", "combine_coeffs_v")
+        steps = ("mcep", "voicing", "combine_coeffs_v")
         if len(files) <= 1600:
-            for step in steps:
-                tool(work, step, "sh", "bin/do_clustergen", "parallel", step)
+            stages = (("mcep_deltas/%s.mcep", "Measuring spectra", 0.05, 0.7),
+                      ("v/%s.v", "Measuring voicing", 0.7, 0.75),
+                      ("ccoefs/%s.mcep", "Combining acoustic tracks", 0.75, 0.9))
+            for step, (output, stage, start, end) in zip(steps, stages, strict=True):
+                tool(work, step, "sh", "bin/do_clustergen", "parallel", step,
+                     observe=clip_output_progress(work, output, files, stage, start, end))
         else:
-            for step in ("f0", "voicing"):
-                checkpoint(work, f"Preparing the corpus-wide {step} track",
-                           lambda: tool(work, step, "sh", "bin/do_clustergen", "parallel", step))
+            checkpoint(work, "Preparing the corpus-wide voicing track",
+                       lambda: tool(work, "voicing", "sh", "bin/do_clustergen", "parallel", "voicing"))
             emit("Comparing the WAV, alignment, F0 and voicing inputs")
             selected, duplicates = matching_acoustic_inputs(work, files)
             if duplicates:
@@ -375,54 +484,118 @@ def build_clunits(work, aligned, profile):
         make_model_tree(work, aligned, "clunits")
         script = work / "festvox/build_clunits.scm"
         replace(script, "(wagon_cluster_size 20)", f"(wagon_cluster_size {CLUNIT_PROFILES[profile]})")
-        tool(work, "train-CLUNITS-CARTs", "sh", "bin/do_build", "build_clunits", heap=14000000)
+        heap = 14000000
+        files = load_json(aligned / "source.json")["files"]
+        tracks = sum((aligned / "mcep" / (name + ".mcep")).stat().st_size for name in files)
+        workers = worker_count(len(files), memory_per_worker=festival_heap_memory(heap) + 4 * tracks)
+        if workers == 1:
+            tool(work, "train-CLUNITS-CARTs", "sh", "bin/do_build", "build_clunits", heap=heap)
+        else:
+            parallel_clunits(work, workers, heap)
         require_files(work, [f"festival/clunits/{PREFIX}.catalogue", f"festival/trees/{PREFIX}.tree"])
 
     checkpoint(work, "Building the CLUNITS catalogue and selection trees", train)
 
 
-def cluster_worker_count(heap):
-    with open("/proc/meminfo", encoding="ascii") as statistics:
-        available = next(int(line.split()[1]) * 1024 for line in statistics if line.startswith("MemAvailable:"))
-    # Each worker allocates its own SIOD heap. Leave space for the parent and Linux.
-    worker_memory = heap * 64 + 64 * 1024**2
-    headroom = worker_memory + 256 * 1024**2
-    return max(1, min(len(os.sched_getaffinity(0)), (available - headroom) // worker_memory))
+def parallel_clunits(work, workers, heap):
+    with tempfile.TemporaryDirectory(prefix="clunits-", dir=work) as temporary:
+        scratch = Path(temporary)
+        prepare = scratch / "prepare.scm"
+        prepare.write_text('''(load "festvox/build_clunits.scm")
+(build_clunits_init "etc/txt.done.data")
+(do_init)
+''', encoding="ascii")
+        plan = scratch / "units.txt"
+        command = ("festival", "--heap", str(heap), "-b", prepare)
+        tool(work, "Plan CLUNITS distances", *command,
+             f'(let ((out (fopen {scheme_string(str(plan))} "w"))) '
+             '(mapcar (lambda (unit) '
+             '(format out "%s %d\\n" (car unit) (length (cdr unit)))) unittypes) (fclose out))')
+        units = [(name, int(count)) for name, count in (line.split() for line in plan.read_text().splitlines())]
+        groups = [[] for _ in range(min(workers, len(units)))]
+        costs = [0] * len(groups)
+        for name, count in sorted(units, key=lambda unit: -unit[1]):
+            index = min(range(len(groups)), key=costs.__getitem__)
+            groups[index].append(name)
+            costs[index] += count**2
+
+        def train(group, number):
+            part = scratch / f"part-{number}.scm"
+            names = " ".join(map(scheme_string, group))
+            part.write_text(f'''(set! fvb_units nil)
+(mapcar (lambda (unit) (if (member_string (car unit) '({names}))
+                        (set! fvb_units (cons unit fvb_units)))) unittypes)
+(acost:dump_features fvb_units utterances clunits_params)
+(acost:utts_load_coeffs utterances)
+(acost:disttabs_and_clusters fvb_units clunits_params)
+''', encoding="ascii")
+            tool(work, f"fit-CLUNITS-trees-{number}", *command, part, quiet=True)
+            require_files(work, group, "festival/trees/%s.tree")
+            return len(group)
+
+        emit("Fitting selection trees", done=0, total=len(units), unit="trees")
+        done = 0
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            for future in as_completed(pool.submit(train, group, i) for i, group in enumerate(groups)):
+                done += future.result()
+                emit("Fitting selection trees", done=done, total=len(units), unit="trees")
+        tool(work, "Saving the CLUNITS catalogue", *command,
+             "(begin (acost:utts_load_coeffs utterances) "
+             "(acost:collect_trees (mapcar car unittypes) clunits_params) "
+             "(acost:save_catalogue utterances clunits_params))")
 
 
-def parallel_cluster_pauses(work, workers):
-    threads = min(6, max(1, len(os.sched_getaffinity(0)) // workers))
+def configure_cluster_trees(work):
+    runner = shlex.quote(str(Path(__file__).with_name("wagon_tasks.py").resolve()))
     script = work / "bin/fvb-wagon"
-    script.write_text(f"""#!/usr/bin/python3
-import os
-from itertools import islice
-from pathlib import Path
-import subprocess
-import sys
-import tempfile
-
-wagon = os.path.join(os.environ["ESTDIR"], "bin/wagon")
-arguments = sys.argv[1:]
-pause = any(Path(argument).name in {{"pau_5.mcep", "pau_5_f0.feats", "pau_5.feats"}}
-            for argument in arguments)
-if pause:
-    arguments = ["-omp_nthreads", "{threads}", *arguments]
-if (pause and "-track" in arguments and "-test" in arguments
-        and "-stepwise" not in arguments and "-dlist" not in arguments):
-    # Native CART uses this set only for its post-training score. The full
-    # pause dataset and spectral vectors are still passed to the trainer.
-    test = arguments.index("-test") + 1
-    with open(arguments[test], "rb") as source, tempfile.NamedTemporaryFile() as report:
-        report.writelines(islice(source, 64))
-        report.flush()
-        arguments[test] = report.name
-        sys.exit(subprocess.run([wagon, *arguments]).returncode)
-os.execv(wagon, [wagon, *arguments])
-""", encoding="ascii")
+    script.write_text(f'#!/bin/sh\nexec /usr/bin/python3 {runner} wagon "$@"\n', encoding="ascii")
     script.chmod(0o755)
     builder = work / "festvox/clustergen_build.scm"
-    if '"$ESTDIR/bin/wagon"' in builder.read_text(encoding="utf-8"):
-        replace(builder, '"$ESTDIR/bin/wagon"', '"./bin/fvb-wagon"')
+    text = builder.read_text(encoding="utf-8")
+    if ".reuse-cluster-inputs" not in text:
+        dump = """(if cg:parallel_tree_build
+        (clustergen::parallel_process_utts numbered_files clustergen_params)
+        (clustergen::process_utts numbered_files))"""
+        collect = "(clustergen::extract_unittype_all_files datafile cg::unittypes)"
+        text = text.replace(dump, f'(if (not (probe_file ".reuse-cluster-inputs"))\n        {dump})', 1)
+        text = text.replace(collect, f'(if (not (probe_file ".reuse-cluster-inputs"))\n        {collect})', 1)
+    start = text.index("(define (parallelSystemFlush)")
+    end = text.index("(define (do_clustergen datafile)", start)
+    command = scheme_string(f"/usr/bin/python3 {runner} fit '%s' && touch '%s'")
+    flush = f'''(define (parallelSystemFlush)
+  (let ((tfn (make_tmp_filename)))
+    (set! psfd (fopen tfn "w"))
+    (mapcar (lambda (s) (format psfd "%s\\n" s)) cg:parallelSystemCommandList)
+    (fclose psfd)
+    (let ((success (string-append tfn ".ok")))
+      (actualSystem (format nil {command} tfn success))
+      (delete-file tfn)
+      (set! cg:parallelSystemCommandList nil)
+      (if (probe_file success)
+          (delete-file success)
+          (error "Festival tree training failed"))))
+  t)
+
+'''
+    builder.write_text(text[:start] + flush + text[end:], encoding="utf-8")
+
+
+def share_cluster_inputs(work, cache):
+    """Keep the per-state training data once, alongside the shared alignment."""
+    for relative in CLUSTER_INPUTS:
+        target = work / relative
+        if target.is_symlink():
+            if target.resolve() != cache / relative:
+                return False
+        elif any(target.iterdir()):
+            return False
+    for relative in CLUSTER_INPUTS:
+        target = work / relative
+        if not target.is_symlink():
+            (cache / relative).mkdir(parents=True, exist_ok=True)
+            target.rmdir()
+            link(work, cache, relative)
+    return True
 
 
 def build_cg(work, aligned, method, profile):
@@ -460,12 +633,47 @@ def build_cg(work, aligned, method, profile):
         if "state names" in description or "phone names" in description:
             raise RuntimeError("FestVox did not populate the acoustic feature description from the MFA phones.")
         heap = 14000000
-        workers = cluster_worker_count(heap)
-        parallel_cluster_pauses(work, workers)
-        emit("Fitting ClusterGen with available memory", workers=workers)
-        tool(work, "fit-acoustic-trees", "sh", "bin/do_clustergen", "parallel", "cluster", heap=heap, workers=workers)
+        files = load_json(aligned / "source.json")["files"]
+        clips = len(files)
+        workers = min(cpu_threads(), clips)
+        while True:
+            worker_heap = min(heap, max(4000000, math.ceil(clips / workers) * 9500))
+            if workers <= worker_count(clips, memory_per_worker=festival_heap_memory(worker_heap),
+                                       headroom=festival_heap_memory(heap) + 256 * MIB):
+                break
+            workers -= 1
+        configure_cluster_trees(work)
+        cache = aligned / "cluster-tree-inputs"
+        cache.mkdir(exist_ok=True)
+        with (cache / ".lock").open("a") as lock:
+            fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+            shared = share_cluster_inputs(work, cache)
+            ready = cache / ".ready"
+            reuse = work / ".reuse-cluster-inputs"
+            if shared and ready.is_file():
+                reuse.touch()
+                emit("Reusing prepared acoustic observations")
+                observe = None
+            else:
+                reuse.unlink(missing_ok=True)
+                emit("Preparing acoustic observations")
+                observe = clip_output_progress(work, "festival/utts_hmm/%s.utt", files,
+                                               "Preparing acoustic observations", end=0.12)
+            tool(work, "fit-acoustic-trees", "sh", "bin/do_clustergen", "parallel", "cluster", heap=heap,
+                 workers=workers, watch_trees=True, observe=observe,
+                 environment={"FVB_PROCESS_UTTS_HEAP": str(worker_heap),
+                              "FVB_SHARED_CLUSTER_READY": str(ready) if shared else "",
+                              "FVB_FOREST_MEMBERS": str(number if method == "cluster-rf" else 1)})
+        require_files(work, files, "festival/utts_hmm/%s.utt")
         if method == "cluster-rf":
-            tool(work, "package-random-forest", "sh", "bin/build_rfs", "rf_post_build", heap=heap, workers=workers)
+            def report_packaging(trace):
+                members = re.findall(r"^Iteration (\d+)\s*$", trace.read(), re.M)
+                if members:
+                    emit("Saving the random forest", done=int(members[-1]) - 1, total=number, unit="models")
+
+            emit("Saving the random forest", done=0, total=number, unit="models")
+            tool(work, "package-random-forest", "sh", "bin/build_rfs", "rf_post_build", heap=heap,
+                 workers=workers, observe=report_packaging)
             for index in range(1, number + 1):
                 require_files(work, [f"rf_models/trees_{index:02d}/{PREFIX}_mcep.tree",
                                      f"rf_models/trees_{index:02d}/{PREFIX}_mcep.params",
@@ -480,7 +688,20 @@ def build_cg(work, aligned, method, profile):
     def duration():
         backup = f"festvox/{PREFIX}_durdata_cg.scm"
         shutil.copyfile(aligned / backup, work / backup)
-        tool(work, "fit-duration-model", "sh", "bin/do_clustergen", "dur", heap=10000000)
+        files = load_json(aligned / "source.json")["files"]
+        clips = clip_output_progress(work, "festival/dur/feats/%s.feats", files,
+                                     "Extracting duration features", end=0.4)
+        fitting = False
+
+        def report_duration(trace):
+            nonlocal fitting
+            if not fitting and "Build the duration model itself" in trace.read():
+                fitting = True
+                emit("Fitting the duration tree", done=0, total=1, unit="trees", checkpoint_fraction=0.4)
+            elif not fitting:
+                clips(trace)
+
+        tool(work, "fit-duration-model", "sh", "bin/do_clustergen", "dur", heap=10000000, observe=report_duration)
         require_files(work, [backup, "festival/dur/tree/dur.S25.tree"])
 
     checkpoint(work, "Preparing ClusterGen variant", initialize)
@@ -489,6 +710,9 @@ def build_cg(work, aligned, method, profile):
 
 
 def random_forest_scripts(work, number):
+    for scratch in (work / "tmpdir").glob("fvb-rf.*"):
+        if scratch.is_dir() and not scratch.is_symlink():
+            shutil.rmtree(scratch)
     packager = work / "bin/rf_post_build"
     contents = packager.read_text(encoding="utf-8")
     contents, changes = re.subn(r"(?m)^Ntimes=\d+$", f"Ntimes={number}", contents)
@@ -500,20 +724,35 @@ def random_forest_scripts(work, number):
         source = FESTVOX / "src/clustergen" / executable
         text = source.read_text(encoding="utf-8")
         text = text.replace("WAGON=$ESTDIR/bin/wagon", "WAGON=./bin/fvb-wagon")
-        text = re.sub(r"(?m)^Ntimes=20\s*$", f"# Festival Voice Builder: profile-specific forest size.\nNtimes={number}\n", text)
-        rotate_seed = '''   # Festival Voice Builder: keep every per-tree seed positive and nonempty.
-   printf '%s\\n' "$(( (SSEED * 73 + 2531) % 9973 + 2 ))" > "$WD/seed"
-
-   awk -v seed="$SSEED" 'BEGIN {srand(seed)} {examples[NR]=$0}
+        start = text.index("# Stuff\n")
+        body = text.index("   RRR=40", start)
+        text = text[:start] + f'''# Festival Voice Builder: fit one independently scheduled member.
+set -e
+i="$FVB_RF_INDEX"
+WD=$(mktemp -d tmpdir/fvb-rf.XXXXXX)
+trap 'rm -rf -- "$WD"' EXIT
+cp "$WGN_descv" "$WD/desc.base"
+SSEED=$(printf '%s:%s\\n' "$WGN_treev" "$i" | cksum | awk '{{print $1 % 9973 + 2}}')
+''' + text[body:]
+        bootstrap = '''   awk -v seed="$SSEED" 'BEGIN {srand(seed)} {examples[NR]=$0}
        END {for (i=0; i<NR; i++) print examples[1+int(rand()*NR)]}' "$WD/data" > "$WD/bootstrap.data"
 '''
         text, changes = re.subn(r"(?m)^[ \t]*echo \$SSEED \|\n[ \t]*awk '[\s\S]*?print n}' >\$WD/seed",
-                                lambda _match: rotate_seed, text, count=1)
+                                lambda _match: bootstrap, text, count=1)
         if changes != 1:
             raise RuntimeError(f"Unsupported FestVox bootstrap script {executable}.")
-        text = text.replace("$WGN_data $WD/data $WGN_test $WD/data",
-                            "$WGN_data $WD/bootstrap.data $WGN_test $WD/data")
-        target.write_text(text, encoding="utf-8")
+        text = text.replace("$WD/data", "$WGN_datav")
+        text = text.replace("$WGN_data $WGN_datav $WGN_test $WGN_datav",
+                            '$WGN_data "$WD/bootstrap.data" $WGN_test "$WGN_datav"')
+        tail = text.index("    if [ ! -d rf_models/trees_$i ]")
+        target.write_text(text[:tail] + f'''
+test -s "$WD/tree.$i"
+mkdir -p "rf_models/trees_$i"
+mv "$WD/tree.$i" "rf_models/trees_$i/${{WGN_treev##*/}}"
+if [ "$i" = "{number:02d}" ]; then
+    cp "rf_models/trees_$i/${{WGN_treev##*/}}" "$WGN_treev"
+fi
+''', encoding="utf-8")
 
 
 def voice_settings(work, method, profile):

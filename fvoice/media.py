@@ -110,7 +110,7 @@ def audio_conversion(source, target, cancel=None, report=None):
     args = [*command, "-hide_banner", "-nostdin", "-loglevel", "error", "-y", "-protocol_whitelist",
             "file,pipe", "-progress", "pipe:1", "-i", paths[0], "-map", "0:a:0", "-vn", "-ac", "1",
             "-ar", str(RATE), "-c:a", "pcm_s16le", "-rf64", "auto", paths[1]]
-    with JobProcess(args, stop_on_eof=controlled) as process:
+    with JobProcess(args, stop_on_eof=controlled, background=True) as process:
         failure = []
         while line := process.read(cancel):
             if line.startswith("out_time_us=") and report:

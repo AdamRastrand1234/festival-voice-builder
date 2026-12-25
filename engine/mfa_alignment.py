@@ -1,13 +1,14 @@
 """Use MFA phone timings in the existing Festival label and utterance formats."""
 
 import math
-import os
 from pathlib import Path
+import re
 import shutil
 import sys
 
 from voice import (ENVIRONMENT, checkpoint, emit, initialize_alignment, load_json,
                    prompt_batches, record_json, tool)
+from resources import MIB, worker_count
 
 
 def festival_labels(alignment, inventory):
@@ -55,22 +56,37 @@ def run_mfa(work):
             shutil.rmtree(directory)
     scratch.mkdir()
     config = scratch / "single-voice.yaml"
-    leaves = min(1000, max(128, 2 * len(load_json(work / "source.json")["files"])))
+    clips = len(load_json(work / "source.json")["files"])
+    leaves = min(1000, max(128, 2 * clips))
+    monophone_iterations, triphone_iterations = 22, 24
     config.write_text(f"""training:
   - monophone:
-      num_iterations: 22
+      num_iterations: {monophone_iterations}
   - triphone:
-      num_iterations: 24
+      num_iterations: {triphone_iterations}
       num_leaves: {leaves}
       max_gaussians: {5 * leaves}
 """, encoding="ascii")
+
+    def report_iteration(trace):
+        message = trace.read()
+        iterations = re.findall(r"(monophone|triphone) - Iteration (\d+) of \d+", message)
+        if "Exporting triphone_ali TextGrids" in message:
+            emit("Saving phone alignments", done=monophone_iterations + triphone_iterations,
+                 total=monophone_iterations + triphone_iterations, unit="iterations")
+        elif iterations:
+            model, current = iterations[-1]
+            started = int(current) + (monophone_iterations if model == "triphone" else 0)
+            emit("Training phone aligner", done=started - 1, total=monophone_iterations + triphone_iterations,
+                 unit="iterations")
+
     tool(work, "MFA phone alignment", binary, "train", work / "mfa-corpus", work / "mfa.dict",
          scratch / "acoustic.zip", "--output_directory", output, "--output_format", "json",
          "--temp_directory", scratch, "--config_path", config,
-         "--num_jobs", str(min(6, len(os.sched_getaffinity(0)))),
+         "--num_jobs", str(worker_count(clips, memory_per_worker=160 * MIB)),
          "--single_speaker", "--overwrite", environment={"PATH": f"{binary.parent}:{ENVIRONMENT['PATH']}",
                                      "MFA_ROOT_DIR": str(scratch), "OPENBLAS_NUM_THREADS": "1",
-                                     "OMP_NUM_THREADS": "1"})
+                                     "OMP_NUM_THREADS": "1"}, observe=report_iteration)
     shutil.rmtree(scratch)
 
 
