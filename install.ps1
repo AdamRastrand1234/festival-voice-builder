@@ -132,6 +132,19 @@ if (Test-Path -LiteralPath $baseChecksum) {
     Set-Content -LiteralPath $baseChecksum -Value $UbuntuHash -Encoding ascii
 }
 
+# A moved installation can retain an access list from its former folder.
+# Re-inherit permissions only on the backing image whose contents we verified.
+$baseEntry = Get-Item -LiteralPath $base
+if (-not $baseEntry.Attributes.HasFlag([System.IO.FileAttributes]::ReparsePoint)) {
+    $access = [System.Security.AccessControl.AccessControlSections]::Access
+    $imageAccess = [System.IO.File]::GetAccessControl($base, $access).GetSecurityDescriptorSddlForm($access)
+    $localAccess = [System.IO.File]::GetAccessControl($baseChecksum, $access).GetSecurityDescriptorSddlForm($access)
+    if ($imageAccess -ne $localAccess) {
+        Write-Host 'Restoring inherited permissions on the verified Ubuntu image'
+        Invoke-Checked 'icacls.exe' @($base, '/reset', '/Q')
+    }
+}
+
 Write-Host 'Preparing private Python tools'
 $UvHome = Join-Path $fvbRuntime 'uv'
 $Uv = Join-Path $UvHome 'uv.exe'

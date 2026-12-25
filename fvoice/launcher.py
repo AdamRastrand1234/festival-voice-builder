@@ -59,6 +59,8 @@ def check_installation(*, require_speech=True):
         if not ready:
             name = path.relative_to(ROOT).as_posix()
             raise RuntimeError(f"Installation incomplete. Required file {name} is missing or incomplete. Run install.bat.")
+    from .guest import check_base_image
+    check_base_image()
 
 
 def connection_path():

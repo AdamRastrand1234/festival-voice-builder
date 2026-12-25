@@ -102,6 +102,18 @@ def port_number():
         return listener.getsockname()[1]
 
 
+def check_base_image():
+    image = VM / "base.img"
+    try:
+        with image.open("rb"):
+            pass
+    except OSError as exc:
+        raise RuntimeError(
+            f"The portable engine cannot read {image}: {exc.strerror}. "
+            "Run install.bat from the Windows account that owns the installation folder."
+        ) from exc
+
+
 def flags():
     return subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
 
@@ -197,6 +209,7 @@ def run_remote(client, args, stdin=None, stdout=None, stderr=None, deadline=None
 
 class Guest:
     def __init__(self, *, online=False, check=None):
+        check_base_image()
         DATA.mkdir(parents=True, exist_ok=True)
         self.online = online
         self.port = port_number()
