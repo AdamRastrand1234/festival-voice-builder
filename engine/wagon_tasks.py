@@ -1,6 +1,7 @@
 """Fit independent Festival trees within the guest's CPU and memory budgets."""
 
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
+import fcntl
 import hashlib
 from itertools import islice
 import json
@@ -174,10 +175,38 @@ def wagon(args):
     os.execv(binary, [binary, *args])
 
 
+def duration_tree(args):
+    binary = Path(os.environ["ESTDIR"]) / "bin/wagon"
+    output = args.index("-output")
+    target = Path(args[output + 1])
+    digest = hashlib.sha256(json.dumps(args[:output] + args[output + 2:]).encode("utf-8"))
+    inputs = [binary, *(Path(args[args.index(option) + 1]) for option in ("-data", "-desc", "-test"))]
+    for path in inputs:
+        with path.open("rb") as file:
+            digest.update(hashlib.file_digest(file, "sha256").digest())
+    cache = Path(os.environ["FVB_DURATION_CACHE"])
+    cache.mkdir(exist_ok=True)
+    tree = cache / f"{digest.hexdigest()}.tree"
+    with (cache / ".lock").open("a") as lock:
+        fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+        if tree.is_file() and tree.stat().st_size:
+            shutil.copyfile(tree, target)
+            print("Reused an identical duration tree", flush=True)
+            return
+        subprocess.run([binary, *args], check=True)
+        if target.is_file() and target.stat().st_size:
+            staged = tree.with_suffix(".part")
+            shutil.copyfile(target, staged)
+            staged.replace(tree)
+
+
 if __name__ == "__main__":
     if sys.argv[1] == "wagon":
         sys.exit(wagon(sys.argv[2:]))
     try:
-        fit_trees(sys.argv[2])
+        if sys.argv[1] == "duration":
+            duration_tree(sys.argv[2:])
+        else:
+            fit_trees(sys.argv[2])
     except Exception as error:
         sys.exit(f"Festival tree training failed: {error}")

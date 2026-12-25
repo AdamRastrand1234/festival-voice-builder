@@ -688,6 +688,13 @@ def build_cg(work, aligned, method, profile):
     def duration():
         backup = f"festvox/{PREFIX}_durdata_cg.scm"
         shutil.copyfile(aligned / backup, work / backup)
+        runner = shlex.quote(str(Path(__file__).with_name("wagon_tasks.py").resolve()))
+        wagon = work / "bin/fvb-duration-wagon"
+        wagon.write_text(f'#!/bin/sh\nexec /usr/bin/python3 {runner} duration "$@"\n', encoding="ascii")
+        wagon.chmod(0o755)
+        script = work / "bin/make_dur_model_mcep"
+        if "WAGON=$ESTDIR/bin/wagon\n" in script.read_text(encoding="utf-8"):
+            replace(script, "WAGON=$ESTDIR/bin/wagon\n", "WAGON=./bin/fvb-duration-wagon\n")
         files = load_json(aligned / "source.json")["files"]
         clips = clip_output_progress(work, "festival/dur/feats/%s.feats", files,
                                      "Extracting duration features", end=0.4)
@@ -695,13 +702,18 @@ def build_cg(work, aligned, method, profile):
 
         def report_duration(trace):
             nonlocal fitting
-            if not fitting and "Build the duration model itself" in trace.read():
+            lines = trace.read()
+            if "Reused an identical duration tree" in lines:
+                fitting = True
+                emit("Reusing the identical duration tree", done=1, total=1, unit="trees")
+            elif not fitting and "Build the duration model itself" in lines:
                 fitting = True
                 emit("Fitting the duration tree", done=0, total=1, unit="trees", checkpoint_fraction=0.4)
             elif not fitting:
                 clips(trace)
 
-        tool(work, "fit-duration-model", "sh", "bin/do_clustergen", "dur", heap=10000000, observe=report_duration)
+        tool(work, "fit-duration-model", "sh", "bin/do_clustergen", "dur", heap=10000000, observe=report_duration,
+             environment={"FVB_DURATION_CACHE": str(aligned / "cluster-duration-trees")})
         require_files(work, [backup, "festival/dur/tree/dur.S25.tree"])
 
     checkpoint(work, "Preparing ClusterGen variant", initialize)
