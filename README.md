@@ -1,5 +1,9 @@
 # Festival Voice Builder
 
+**Create your own text-to-speech voice from an audio recording.** Festival Voice Builder is a free, open-source Windows app with a local web interface. Train a custom voice, turn new text into WAV audio, or use the voice in the NVDA screen reader. It includes Swedish speech recognition and builds voices with Festival and FestVox.
+
+[Project website and installation guide](https://adamrastrand1234.github.io/festival-voice-builder/) · [Skapa en egen röst för talsyntes och NVDA på Windows](https://adamrastrand1234.github.io/festival-voice-builder/sv/)
+
 A few years ago, I dreamed of building my own text-to-speech voice. The tools I found required me to write code or record long lists of specific sentences. I wanted to start with an ordinary audio recording and do the rest in a web interface.
 
 That is the idea behind Festival Voice Builder. Upload an audio file, choose **Build Voice**, and train one or more variants of the voice in the recording. Then enter new text in **Type & Talk** to hear how each variant sounds.
