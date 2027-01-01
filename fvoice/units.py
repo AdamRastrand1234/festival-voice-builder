@@ -14,6 +14,8 @@ from .projects import METHODS, QUALITY, entries, file_label, prepared_wavs, run_
 from .transcribe import RATE, read_json, write_json
 
 _index_lock = Lock()
+# Previous lists included ignored CLUNITS rows and missed split MultiSyn pauses.
+UNIT_INDEX_VERSION = 2
 
 
 def variant_index(project, key, check=None):
@@ -26,11 +28,13 @@ def variant_index(project, key, check=None):
     index = directory / f"units-{variant['method']}-{variant['profile']}{suffix}.jsonl"
     count = index.with_suffix(".json")
     with _index_lock:
-        if not index.is_file() or not count.is_file():
+        metadata = read_json(count) if count.is_file() else {}
+        if not index.is_file() or metadata.get("version") != UNIT_INDEX_VERSION:
             result = run_engine("units", variant["engine_id"], variant["method"], variant["profile"],
                                 linux_path(index), *variant_args(variant), check=check)
-            write_json(count, {"count": result["count"]})
-    return index, read_json(count)["count"]
+            metadata = {"version": UNIT_INDEX_VERSION, "count": result["count"]}
+            write_json(count, metadata)
+    return index, metadata["count"]
 
 
 def unit_page(project, key, query, offset):

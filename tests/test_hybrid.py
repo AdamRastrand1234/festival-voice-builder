@@ -9,6 +9,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "engine"))
 import hybrid
+from unit_analysis import edge_features
 from hybrid_selection import (assemble, pause_cut, phone_distances, prepare_selection,
                               select_units, splice, transitions, word_positions)
 
@@ -94,12 +95,12 @@ class SelectionTests(unittest.TestCase):
     def test_interpolated_pitch_is_not_assumed_to_be_voiced(self):
         x = np.sin(np.arange(2048) * (2 * np.pi / 140)).astype(np.float32)
         original = x.copy()
-        period, voicing, level = hybrid.edge_features(x, 1024, 145)
+        period, voicing, level = edge_features(x, 1024, 145)
         self.assertAlmostEqual(period, 140, delta=1)
         self.assertGreater(voicing, 0.9)
         self.assertLess(level, 0)
         np.testing.assert_array_equal(x, original)
-        self.assertEqual(hybrid.edge_features(np.zeros_like(x), 1024, 145)[1], 0)
+        self.assertEqual(edge_features(np.zeros_like(x), 1024, 145)[1], 0)
 
     def test_phone_cost_and_word_context(self):
         distance = phone_distances(["pau", "a", "aː", "s"])

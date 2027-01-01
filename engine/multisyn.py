@@ -5,14 +5,13 @@ from bisect import bisect_left
 from collections import Counter
 from functools import partial
 import math
+from pathlib import Path
 import subprocess
+import tempfile
 import wave
 
 from linguistics import scheme_string
 from resources import MIB, map_tasks
-
-PROFILES = {"basic": (0.18, 0.18), "standard": (0.25, 0.25),
-            "high": (0.44, 0.36), "maximum": (0.65, 0.48)}
 
 
 def load_track(path):
@@ -24,10 +23,48 @@ def load_track(path):
     return [tuple(map(float, line.split())) for line in data.splitlines() if line.strip()]
 
 
-def label_segments(file):
-    from voice import read_labels
-    return read_labels(file)
+def index_diphones(work, *, prepare):
+    """Use Festival's final phone sequence, which can include split pauses."""
+    from voice import tool
 
+    # Reindex older voices from the very same utterances used for synthesis,
+    # leaving their saved segments and waveforms untouched.
+    source = "festival/utts" if prepare else "multisyn-utts"
+    with tempfile.TemporaryDirectory(prefix="diphones-", dir=work) as temporary:
+        directory = Path(temporary)
+        script = directory / "diphones.scm"
+        script.write_text(f'''
+(set! fvb_index (fopen "{directory.name}/diphones.tsv" "w"))
+(set! fvb_prepare {"t" if prepare else "nil"})
+(define (prepare-diphones id)
+  (let ((utt (utt.load nil (format nil "{source}/%s.utt" id)))
+        (last 0.0) (left nil) (middle 0.0))
+    (utt.set_feat utt "fileid" id)
+    (mapcar (lambda (item)
+      (item.set_feat item "start" last)
+      (let ((mid (/ (+ last (item.feat item "end")) 2.0)))
+        (if left (format fvb_index "%s\\t%s\\t%s\\t%.8f\\t%.8f\\n" id left (item.name item) middle mid))
+        (set! middle mid))
+      (set! left (item.name item))
+      (set! last (item.feat item "end")))
+      (utt.relation.items utt 'Segment))
+    (if fvb_prepare (utt.save utt (format nil "multisyn-utts/%s.utt" id)))))
+(mapcar prepare-diphones (car (load "multisyn-list.scm" t)))
+(fclose fvb_index)
+''', encoding="ascii")
+        tool(work, "multisyn-utterances", "festival", "--heap", "10000000", "-b", script)
+        (directory / "diphones.tsv").replace(work / "diphones.tsv")
+
+
+def diphones(work):
+    """Read the exact segment pairs given to the native voice, in clip order."""
+    path = work / "diphones.tsv"
+    if not path.is_file():
+        index_diphones(work, prepare=False)
+    with path.open(encoding="ascii") as file:
+        for line in file:
+            clip, left, right, start, end = line.split("\t")
+            yield clip, left, right, float(start), float(end)
 
 def features(aligned, identifier):
     source = aligned / "wav" / f"{identifier}.wav"
@@ -73,8 +110,8 @@ def normalize_join_features(destination, norms, identifier):
 
 
 def build_multisyn(work, aligned, profile):
-    from voice import (PREFIX, checkpoint, emit, f0_features, link, load_json, make_model_tree, require_files, tool,
-                       unit_features)
+    from voice import (checkpoint, emit, f0_features, link, load_json, make_model_tree, record_json,
+                       require_files, tool, unit_features)
 
     unit_features(aligned)
     files = load_json(aligned / "source.json")["files"]
@@ -93,10 +130,6 @@ def build_multisyn(work, aligned, profile):
         destination = work / "join"
         destination.mkdir(exist_ok=True)
         accumulators = None
-        coverage = Counter()
-        for id_ in files:
-            labs = label_segments(aligned / "lab" / (id_ + ".lab"))
-            coverage.update((a[0], b[0]) for a, b in zip(labs, labs[1:]))
         for index, (id_, rows) in enumerate(map_tasks(partial(features, aligned), files,
                                                      memory_per_worker=48 * MIB), 1):
             if accumulators is None:
@@ -124,6 +157,15 @@ def build_multisyn(work, aligned, profile):
                      checkpoint_fraction=0.45 + 0.45 * index / len(files))
         definition = "\n".join(scheme_string(id_) for id_ in files)
         (work / "multisyn-list.scm").write_text(f"({definition})\n", encoding="ascii")
+        require_files(work, files, "join/%s.coef")
+
+    checkpoint(work, "Building the MultiSyn diphone inventory and normalized join features", joins)
+
+    def utterances():
+        (work / "multisyn-utts").mkdir(exist_ok=True)
+        index_diphones(work, prepare=True)
+        require_files(work, files, "multisyn-utts/%s.utt")
+        coverage = Counter((left, right) for _, left, right, _, _ in diphones(work))
         inventory = set(phone for pair in coverage for phone in pair)
         bridges = []
         for left in sorted(inventory):
@@ -136,36 +178,15 @@ def build_multisyn(work, aligned, profile):
                                                                                  coverage[(phone, right)]), phone))
                     bridges.append(f'("{left}_{right}" {bridge})')
         (work / "diphone-bridges.scm").write_text("(" + "\n".join(bridges) + ")\n", encoding="ascii")
-        require_files(work, files, "join/%s.coef")
-        from voice import record_json
         record_json(work / "diphone-count.json", {"candidates": sum(coverage.values()), "types": len(coverage)})
 
-    checkpoint(work, "Building the MultiSyn diphone inventory and normalized join features", joins)
-
-    def utterances():
-        target = work / "multisyn-utts"
-        target.mkdir(exist_ok=True)
-        script = work / "multisyn-utts.scm"
-        script.write_text('''
-(define (prepare-diphones id)
-  (let ((utt (utt.load nil (format nil "festival/utts/%s.utt" id))) (last 0.0))
-    (utt.set_feat utt "fileid" id)
-    (mapcar (lambda (item)
-      (item.set_feat item "start" last)
-      (set! last (item.feat item "end")))
-      (utt.relation.items utt 'Segment))
-    (utt.save utt (format nil "multisyn-utts/%s.utt" id))))
-(mapcar prepare-diphones (car (load "multisyn-list.scm" t)))
-''', encoding="ascii")
-        tool(work, "multisyn-utterances", "festival", "--heap", "10000000", "-b", script)
-        require_files(work, files, "multisyn-utts/%s.utt")
-
-    checkpoint(work, "Saving MultiSyn selection utterances", utterances)
+    checkpoint(work, "Saving MultiSyn selection utterances and diphone index", utterances)
 
 
 def runtime_scheme(work, profile):
     from voice import PREFIX
-    search, beam = PROFILES[profile]
+    # MultiSyn enables Viterbi pruning if either beam is positive. Disable
+    # both so every matching diphone can participate in the final path.
     return ['(set! load-path (cons "/usr/share/festival/multisyn/" load-path))',
             "(require 'multisyn)", f'(load "festvox/{PREFIX}_clunits.scm")',
             f"(set! {PREFIX}::clunits_prompting_stage t)", f"(voice_{PREFIX}_clunits)",
@@ -173,9 +194,11 @@ def runtime_scheme(work, profile):
             "'(\"multisyn-utts/\" \"lpc/\" \"lpc/\" \"join/\" \".utt\" \".res\" \".lpc\" \".coef\") 22050))",
             '(du_voice.setTargetCost fvb_du "flat")', "(du_voice.setJoinCost fvb_du t)",
             "(voice.init fvb_du nil)",
-            f"(du_voice.set_ob_pruning_beam fvb_du {search})", f"(du_voice.set_pruning_beam fvb_du {beam})",
-            "(du_voice.set_jc_spectral_weight fvb_du 0.65)", "(du_voice.set_jc_f0_weight fvb_du 0.45)",
-            "(du_voice.set_jc_power_weight fvb_du 0.6)",
+            "(du_voice.set_ob_pruning_beam fvb_du -1)", "(du_voice.set_pruning_beam fvb_du -1)",
+            # Balance spectral and pitch continuity while retaining the
+            # target context when all matching diphones can compete.
+            "(du_voice.set_jc_spectral_weight fvb_du 0.7)", "(du_voice.set_jc_f0_weight fvb_du 0.7)",
+            "(du_voice.set_jc_power_weight fvb_du 0.5)", "(du_voice.set_target_cost_weight fvb_du 1.2)",
             "(du_voice.setDiphoneBackoff fvb_du '((_ pau)))", "(set! currentMultiSynVoice fvb_du)",
             '(set! fvb_bridges (car (load "diphone-bridges.scm" t)))',
             '''(define (fvb_backoff utt)
@@ -189,3 +212,21 @@ def runtime_scheme(work, profile):
                                   (list (list "end" (item.feat item "end")))) 'after)))))))
                   (utt.relation.items utt 'Segment)) utt)''',
             "(set! MultiSyn_module_hooks (list fvb_backoff))", "(Parameter.set 'Synth_Method 'MultiSyn)"]
+
+
+def render(phrases, run):
+    """Count the actual diphones in the selected utterance, after backoff."""
+    counts = phrases[0][2].parent / "candidates.txt"
+    forms = ["""(set! fvb_max_candidates 0)
+(define (fvb-write-multisyn utt path)
+  (mapcar (lambda (item)
+    (let ((count (voice.numAvailableCandidates fvb_du (item.name item))))
+      (if (> count fvb_max_candidates) (set! fvb_max_candidates count))))
+    (utt.relation.items utt 'Unit))
+  (utt.save.wave utt path 'riff))"""]
+    for text, entries, path in phrases:
+        forms.extend(entries.values())
+        forms.append(f'(fvb-write-multisyn (utt.synth (Utterance Text {scheme_string(text)})) "{path}")')
+    forms.append(f'(let ((out (fopen "{counts}" "w"))) (format out "%d" fvb_max_candidates) (fclose out))')
+    run(forms)
+    return {"max_candidates": int(counts.read_text(encoding="ascii"))}

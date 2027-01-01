@@ -5,6 +5,7 @@ from array import array
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextvars import ContextVar
 import fcntl
+from functools import partial
 import hashlib
 import json
 import math
@@ -28,7 +29,7 @@ PREFIX = "fvb_custom_recorded"
 RATE = 22050
 MFA_ALIGNMENT = "alignment-mfa-3state"
 VOICE_ID = re.compile(r"[a-z0-9][a-z0-9_-]{0,89}\Z")
-CLUNIT_PROFILES = {"basic": 48, "standard": 30, "high": 20, "maximum": 12}
+CLUNIT_CLUSTER_SIZE = {"basic": 48, "standard": 30, "high": 20, "maximum": 12}
 CLUSTER_PROFILES = {"basic": (100, 320, 3), "standard": (55, 220, 5),
                     "high": (30, 150, 8), "maximum": (15, 105, 12)}
 UNIT_METHODS = ("clunits", "multisyn", "hybrid")
@@ -92,8 +93,8 @@ def replace(path, before, after):
 
 
 def tool(work, name, *args, data=None, heap=4000000, workers=None, environment=None,
-         watch_trees=False, observe=None, quiet=False):
-    log_dir = work / ".logs"
+         watch_trees=False, observe=None, quiet=False, log_dir=None):
+    log_dir = log_dir or work / ".logs"
     log_dir.mkdir(exist_ok=True)
     if workers is None:
         workers = cpu_threads()
@@ -479,12 +480,17 @@ def link(work, source, relative):
 
 
 def build_clunits(work, aligned, profile):
+    from clunits import build_index
+
     unit_features(aligned)
 
     def train():
         make_model_tree(work, aligned, "clunits")
         script = work / "festvox/build_clunits.scm"
-        replace(script, "(wagon_cluster_size 20)", f"(wagon_cluster_size {CLUNIT_PROFILES[profile]})")
+        # The wagon size controls tree growth. FestVox separately truncates
+        # the resulting leaves when collecting them into the voice tree.
+        replace(script, "(wagon_cluster_size 20)", f"(wagon_cluster_size {CLUNIT_CLUSTER_SIZE[profile]})")
+        replace(script, "(cluster_prune_limit 40)", "(cluster_prune_limit 0)")
         heap = 14000000
         files = load_json(aligned / "source.json")["files"]
         tracks = sum((aligned / "mcep" / (name + ".mcep")).stat().st_size for name in files)
@@ -496,6 +502,7 @@ def build_clunits(work, aligned, profile):
         require_files(work, [f"festival/clunits/{PREFIX}.catalogue", f"festival/trees/{PREFIX}.tree"])
 
     checkpoint(work, "Building the CLUNITS catalogue and selection trees", train)
+    build_index(work, aligned)
 
 
 def parallel_clunits(work, workers, heap):
@@ -770,7 +777,8 @@ fi
 
 def voice_settings(work, method, profile):
     if method == "clunits":
-        return [f"(load \"festvox/{PREFIX}_clunits.scm\")", f"(voice_{PREFIX}_clunits)"]
+        from clunits import settings
+        return [f'(load "festvox/{PREFIX}_clunits.scm")', f"(voice_{PREFIX}_clunits)", *settings()]
     if method in {"cluster", "cluster-rf"}:
         return [f"(load \"festvox/{PREFIX}_cg.scm\")", f"(voice_{PREFIX}_cg)"]
     if method == "multisyn":
@@ -788,41 +796,55 @@ def chunks(text):
                 yield " ".join(words[start:start + 34])
 
 
-def synthesize(work, method, profile, text, destination, language, inventory):
+def synthesize(work, method, profile, text, destination, language, inventory, *, loaded=None, frontend=None,
+               lookup=None):
     if method == "hybrid":
         from hybrid import speak_hybrid
-        return speak_hybrid(work, profile, text, destination, language, inventory)
+        return speak_hybrid(work, profile, text, destination, language, inventory,
+                            loaded=loaded, frontend=frontend, lookup=lookup)
     if method == "hts":
         from hts_voice import speak_hts
-        return speak_hts(work, profile, text, destination, language, inventory)
+        return speak_hts(work, profile, text, destination, language, inventory, frontend=frontend, lookup=lookup)
     if method in CLUSTER_METHODS:
         from cluster_voice import speak_cluster
-        return speak_cluster(work, method, profile, text, destination, language, inventory)
+        return speak_cluster(work, method, profile, text, destination, language, inventory,
+                             frontend=frontend, lookup=lookup)
     start = time.monotonic()
-    voice = voice_settings(work, method, profile)
-    lookup = Pronouncer(language)
+    lookup = lookup or Pronouncer(language)
+    if method == "clunits":
+        from clunits import load_clunits, render as render_clunits
+        loaded = loaded or load_clunits(work)
+        inventory = {ipa: symbol for ipa, symbol in inventory.items() if symbol in loaded["groups"]}
+        render = partial(render_clunits, loaded)
+    elif method == "multisyn":
+        from multisyn import render
+    else:
+        raise ValueError(f"No usable synthesis backend for {method}.")
     with tempfile.TemporaryDirectory(prefix="talk-", dir=work) as temporary:
         temporary = Path(temporary)
-        paths = []
-        script = list(voice)
+
+        def run(forms):
+            if frontend:
+                frontend(forms, timeout=9)
+                return
+            script = voice_settings(work, method, profile) + forms
+            code = temporary / "speak.scm"
+            code.write_text("\n".join(script) + "\n", encoding="ascii")
+            tool(work, f"synthesize-{temporary.name}", "festival", "--heap", "14000000", "-b", code,
+                 log_dir=temporary)
+
+        phrases = []
         for phrase in chunks(text):
             encoded, entries, _ = encode(phrase, lookup, inventory)
-            if not entries:
-                continue
-            path = temporary / f"{len(paths):05d}.wav"
-            paths.append(path)
-            script.extend(entries.values())
-            script.append(f"(utt.save.wave (utt.synth (Utterance Text {scheme_string(encoded)})) "
-                          f"{scheme_string(str(path))} 'riff)")
-        if not paths:
+            if entries:
+                phrases.append((encoded, entries, temporary / f"{len(phrases):05d}.wav"))
+        if not phrases:
             raise ValueError("Enter text with at least one pronounceable word.")
-        code = temporary / "speak.scm"
-        code.write_text("\n".join(script) + "\n", encoding="ascii")
-        tool(work, f"synthesize-{temporary.name}", "festival", "--heap", "14000000", "-b", code)
+        stats = render(phrases, run)
         temporary_wav = temporary / "combined.wav"
         with wave.open(str(temporary_wav), "wb") as writer:
             writer.setparams((1, 2, RATE, 0, 'NONE', 'not compressed'))
-            for index, path in enumerate(paths):
+            for index, (_, _, path) in enumerate(phrases):
                 with wave.open(str(path), "rb") as reader:
                     if reader.getnchannels() != 1 or reader.getsampwidth() != 2 or reader.getframerate() != RATE:
                         converted = path.with_name(path.stem + "-converted.wav")
@@ -832,14 +854,14 @@ def synthesize(work, method, profile, text, destination, language, inventory):
                             writer.writeframes(normalized.readframes(normalized.getnframes()))
                     else:
                         writer.writeframes(reader.readframes(reader.getnframes()))
-                if index + 1 < len(paths):
+                if not frontend and index + 1 < len(phrases):
                     writer.writeframes(b"\0" * (RATE // 12 * 2))
-        metrics = check_wave(temporary_wav)
+        metrics = check_wave(temporary_wav, minimum_frames=RATE // (100 if frontend else 4))
         destination.parent.mkdir(exist_ok=True, parents=True)
         staged = destination.with_suffix(".part")
         shutil.copyfile(temporary_wav, staged)
         staged.replace(destination)
-    return {**metrics, "elapsed": round(time.monotonic() - start, 3), "sentences": len(paths)}
+    return {**metrics, **stats, "elapsed": round(time.monotonic() - start, 3), "sentences": len(phrases)}
 
 
 def check_wave(path, minimum_frames=RATE // 4):
@@ -877,7 +899,7 @@ def model_alignment(address, work):
 
 
 def train(args):
-    method_steps = {"clunits": 3, "multisyn": 5, "hybrid": 4, "cluster": 5, "cluster-rf": 5, "hts": 2}
+    method_steps = {"clunits": 4, "multisyn": 5, "hybrid": 4, "cluster": 5, "cluster-rf": 5, "hts": 2}
     if args.method not in method_steps:
         raise ValueError("This training method is unavailable for the selected alignment backend.")
     training = TrainingProgress(5 + bool(args.alignment) + method_steps[args.method] + 1)
@@ -997,7 +1019,7 @@ def command_line():
         command = commands.add_parser(name)
         command.add_argument("voice")
         command.add_argument("method", choices=(*UNIT_METHODS, *PARAMETRIC_METHODS))
-        command.add_argument("profile", choices=("maximum",) if name == "train" else CLUNIT_PROFILES)
+        command.add_argument("profile", choices=("maximum",) if name == "train" else tuple(CLUNIT_CLUSTER_SIZE))
         command.add_argument("--generation")
         if name == "train":
             command.add_argument("language")

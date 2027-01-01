@@ -16,7 +16,9 @@ Use Prepare Transcript to prepare the text before training. Prepare Transcript a
 
 Numbers, percentages and math symbols are written as words in the selected or detected language. Choose the language yourself if the recording is mostly numbers. Spoken punctuation such as the word “comma” stays in words. Ordinary sentence punctuation stays in place. Listen to the clips in Review Transcript to check any ambiguous passages.
 
-Hybrid Unit Selection checks every matching half-phone in your recording. The network trains for up to 200 epochs and keeps the best result on separate validation clips. It can stop early. Manage Variants shows which epoch it kept. Rebuild an older variant to use the latest training and phone timings.
+CLUNITS, Multisyn and Hybrid Unit Selection search all matching recordings for each phone, diphone or half-phone respectively. Type & Talk shows the largest number of candidates at any one step, including pauses. Larger voices can take longer to search. An older CLUNITS voice builds an index the first time you use it.
+
+The Hybrid network trains for up to 200 epochs and keeps the best result on separate validation clips. It can stop early. Manage Variants shows which epoch it kept. Rebuild an older variant to use the latest training and phone timings.
 
 Type & Talk generates WAV samples from the selected variants. In Manage Variants, you can set a default variant, rebuild a variant, or enable it in NVDA. If a variant shows Needs listening review, you can compare it in Type & Talk. Listen to the verification sample before marking it as ready. Delete Voice next to the voice list removes the entire project and all its variants after confirmation.
 

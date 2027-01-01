@@ -11,11 +11,10 @@ import sys
 import tempfile
 import time
 from uuid import uuid4
-import wave
 
-from linguistics import Pronouncer, encode, scheme_string
-from voice import (CLUSTER_METHODS, PARAMETRIC_METHODS, RATE, check_wave, chunks, load_json, model_alignment,
-                   project_address, variant_address, voice_settings)
+from linguistics import Pronouncer
+from voice import (CLUSTER_METHODS, PARAMETRIC_METHODS, RATE, check_wave, load_json, model_alignment,
+                   project_address, synthesize, variant_address, voice_settings)
 
 
 class Festival:
@@ -60,36 +59,6 @@ class Festival:
                 self.proc.wait()
 
 
-def speech(voice, work, text, lookup, inventory, destination):
-    with tempfile.TemporaryDirectory(prefix="nvda-", dir=work) as temporary:
-        temporary = Path(temporary)
-        forms, output = [], []
-        for phrase in chunks(text):
-            encoded, entries, _ = encode(phrase, lookup, inventory)
-            if not entries:
-                continue
-            path = temporary / (str(len(output)) + ".wav")
-            output.append(path)
-            forms.extend(entries.values())
-            forms.append(f"(utt.save.wave (utt.synth (Utterance Text {scheme_string(encoded)})) "
-                         f"{scheme_string(str(path))} 'riff)")
-        if not output:
-            raise ValueError("Enter text with at least one pronounceable word.")
-        voice.run(forms, timeout=9)
-        with wave.open(str(destination), "wb") as writer:
-            writer.setparams((1, 2, RATE, 0, "NONE", "not compressed"))
-            for path in output:
-                with wave.open(str(path), "rb") as reader:
-                    if (reader.getframerate(), reader.getnchannels(), reader.getsampwidth()) != (RATE, 1, 2):
-                        converted = path.with_suffix(".converted.wav")
-                        subprocess.run(["sox", str(path), "-r", str(RATE), "-c", "1", "-b", "16",
-                                        "-e", "signed-integer", str(converted)], check=True)
-                        with wave.open(str(converted), "rb") as reader:
-                            writer.writeframes(reader.readframes(reader.getnframes()))
-                    else:
-                        writer.writeframes(reader.readframes(reader.getnframes()))
-
-
 def adjust_speech(source, destination, rate, pitch):
     effects = []
     if pitch != 50:
@@ -117,21 +86,25 @@ def main(args):
     source = load_json(model_alignment(address, work) / "source.json")
     lookup = Pronouncer(source["language"])
     festival = None
+    loaded = None
     try:
         if method in PARAMETRIC_METHODS:
             from vocos_vocoder import load_vocos
             load_vocos()
         if method == "hybrid":
-            from hybrid import hybrid_frontend, load_hybrid_voice, speak_hybrid
+            from hybrid import hybrid_frontend, load_hybrid_voice
             loaded = load_hybrid_voice(work)
             festival = Festival(work, hybrid_frontend(), heap=8000000)
         elif method in CLUSTER_METHODS:
-            from cluster_voice import cluster_frontend, speak_cluster
+            from cluster_voice import cluster_frontend
             festival = Festival(work, cluster_frontend(work, method, profile))
         elif method == "hts":
-            from hts_voice import hts_frontend, speak_hts
+            from hts_voice import hts_frontend
             festival = Festival(work, hts_frontend())
         else:
+            if method == "clunits":
+                from clunits import load_clunits
+                loaded = load_clunits(work)
             festival = Festival(work, voice_settings(work, method, profile))
         print(json.dumps({"ready": True}), flush=True)
         for line in sys.stdin:
@@ -143,17 +116,8 @@ def main(args):
                 pitch = int(request.get("pitch", 50))
                 with tempfile.TemporaryDirectory(prefix="fvb-realtime-", dir=work) as temporary:
                     wav = Path(temporary) / "speech.wav"
-                    if method == "hybrid":
-                        speak_hybrid(work, profile, request["text"], wav, source["language"], source["inventory"],
-                                     loaded=loaded, frontend=festival.run, lookup=lookup)
-                    elif method in CLUSTER_METHODS:
-                        speak_cluster(work, method, profile, request["text"], wav, source["language"], source["inventory"],
-                                      frontend=festival.run, lookup=lookup)
-                    elif method == "hts":
-                        speak_hts(work, profile, request["text"], wav, source["language"], source["inventory"],
-                                  frontend=festival.run, lookup=lookup)
-                    else:
-                        speech(festival, work, request["text"], lookup, source["inventory"], wav)
+                    synthesize(work, method, profile, request["text"], wav, source["language"],
+                               source["inventory"], loaded=loaded, frontend=festival.run, lookup=lookup)
                     output = adjust_speech(wav, wav.with_name("adjusted.wav"), rate, pitch)
                     check_wave(output, minimum_frames=RATE // 100)
                     with output.open("rb") as audio:

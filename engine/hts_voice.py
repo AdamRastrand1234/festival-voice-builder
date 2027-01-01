@@ -300,13 +300,13 @@ def build_hts(work, aligned, profile):
 
 
 def hts_frontend():
-    from hybrid import scheme_dump
+    from unit_analysis import scheme_dump
 
     return ['(load "festvox/build_clunits.scm")', "(voice_kal_diphone_custom)", scheme_dump()]
 
 
 def render_hts(work, phonetic, task):
-    from hybrid import phones_from_file
+    from unit_analysis import phones_from_file
     from voice import RATE, tool
     from vocos_vocoder import render_mel_cepstrum
 

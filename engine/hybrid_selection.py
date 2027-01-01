@@ -1,4 +1,4 @@
-"""Exact Viterbi search for recorded half-phones, with bounded transition memory."""
+"""Exact Viterbi transitions for recorded units, plus Hybrid half-phone search and joins."""
 
 import numpy as np
 
@@ -58,7 +58,7 @@ def prepare_selection(database, phone_count):
         database["word_cost"] = 0.2 + np.log1p(np.bincount(words)) / 35
 
 
-def join_vectors(spectra, periods, edges=None):
+def join_vectors(spectra, periods, edges=None, *, pitch_weight=6.0):
     """Put timbre, level and pitch differences in the same distance metric."""
     # Centering reduces cancellation in squared distances. Keep the spectral
     # contribution independent of the number of frequency bands.
@@ -69,14 +69,14 @@ def join_vectors(spectra, periods, edges=None):
     if edges is not None:
         pitch, voicing, rms_db = edges.transpose(2, 0, 1)
         relative = np.log(np.clip(pitch / np.median(pitch), 0.55, 1.82))
-        prosody = np.stack((6 * relative * voicing, 0.9 * voicing, 0.056 * (rms_db + 22)), axis=2)
+        prosody = np.stack((pitch_weight * relative * voicing, 0.9 * voicing, 0.056 * (rms_db + 22)), axis=2)
         return np.concatenate((spectra, level, prosody), axis=2)
     # Older databases have only the period of the half-phone's center.
     voiced = periods > 0
     prosody = np.zeros((len(periods), 2, 2), dtype=np.float32)
     if voiced.any():
         relative = np.log(periods[voiced] / np.median(periods[voiced]))
-        prosody[voiced, :, 0] = 6 * np.clip(relative, -0.6, 0.6)[:, None]
+        prosody[voiced, :, 0] = pitch_weight * np.clip(relative, -0.6, 0.6)[:, None]
         prosody[voiced, :, 1] = 0.12
     return np.concatenate((spectra, level, prosody), axis=2)
 
@@ -92,7 +92,7 @@ def transitions(database, previous, current, costs, penalty):
     delta = right - vectors[previous[first], 1]
     best = costs[first] + penalty + np.einsum("ij,ij->i", delta, delta)
 
-    # Rows are ordered by clip and time. Only the immediately preceding half
+    # Rows are ordered by clip and time. Only the immediately preceding unit
     # can continue the recording without a splice. Check it before bounding.
     before = np.searchsorted(previous, current) - 1
     prior = previous[before]

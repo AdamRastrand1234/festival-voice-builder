@@ -4,6 +4,17 @@ from functools import lru_cache
 import json
 
 
+def catalogue_rows(path):
+    """Keep row order, including FestVox's 0_0 placeholders for ignored segments."""
+    with path.open(encoding="ascii") as file:
+        for line in file:
+            if line.strip() == "EST_Header_End":
+                break
+        for line in file:
+            name, clip, first, center, last = line.split()
+            yield name, clip, float(first), float(center), float(last)
+
+
 def unit_index(work, aligned, method, destination):
     from voice import PREFIX, load_json, read_labels
 
@@ -16,35 +27,30 @@ def unit_index(work, aligned, method, destination):
 
     def clunits():
         catalogue = work / "festival/clunits" / (PREFIX + ".catalogue")
-        with catalogue.open(encoding="ascii") as file:
-            for line in file:
-                if line.strip() == "EST_Header_End":
+        for name, clip, first, center, last in catalogue_rows(catalogue):
+            if name == "0_0" or last <= first:
+                continue
+            label = name.rsplit("_", 1)[0]
+            labs = segments(clip)
+            # Legacy Festival catalogues can retain a predicted final
+            # pause after the last recorded label. It has no audio.
+            if label == "pau" and labs and first >= labs[-1][2] - 1e-5:
+                continue
+            context = []
+            for i, (_, start, end) in enumerate(labs):
+                if start <= center < end:
+                    context = [translations.get(phone, phone) for phone, _, _ in labs[max(0, i - 1):i + 2]]
                     break
-            for line in file:
-                name, clip, first, center, last = line.split()
-                label = name.split("_", 1)[0]
-                when = float(center)
-                labs = segments(clip)
-                # Legacy Festival catalogues can retain a predicted final
-                # pause after the last recorded label. It has no audio.
-                if label == "pau" and labs and float(first) >= labs[-1][2] - 1e-5:
-                    continue
-                context = []
-                for i, (_, start, end) in enumerate(labs):
-                    if start <= when < end:
-                        context = [translations.get(phone, phone) for phone, _, _ in labs[max(0, i - 1):i + 2]]
-                        break
-                yield {"id": name, "clip": clip, "label": translations.get(label, label),
-                       "context": context, "first": float(first), "last": float(last)}
+            yield {"id": name, "clip": clip, "label": translations.get(label, label),
+                   "context": context, "first": first, "last": last}
 
     def multisyn():
-        for clip in source["files"]:
-            labs = segments(clip)
-            for left, right in zip(labs, labs[1:]):
-                label = [translations.get(item[0], item[0]) for item in (left, right)]
-                yield {"id": left[0] + "_" + right[0], "clip": clip, "label": "–".join(label),
-                       "context": label, "first": (left[1] + left[2]) / 2,
-                       "last": (right[1] + right[2]) / 2}
+        from multisyn import diphones
+
+        for clip, left, right, first, last in diphones(work):
+            label = [translations.get(phone, phone) for phone in (left, right)]
+            yield {"id": left + "_" + right, "clip": clip, "label": "–".join(label),
+                   "context": label, "first": first, "last": last}
 
     if method == "hybrid":
         from hybrid import export_candidates

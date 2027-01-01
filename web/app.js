@@ -406,6 +406,7 @@ function updateBuildSelection() {
   const selected = selectedMethods();
   $("build-selection").textContent = `${selected.length} selected` + (selected.length ? `. ${selected.map(labelOf).join(", ")}` : ".");
   $("hybrid-info").hidden = !selected.includes("hybrid");
+  $("unit-search-info").hidden = !selected.some(method => ["clunits", "multisyn", "hybrid"].includes(method));
   $("build-form").querySelector('button[type="submit"]').disabled = !selected.length;
 }
 
@@ -451,9 +452,10 @@ async function speak() {
         const sample = await api(`${path}/speak`, "POST", { text, variant: key });
         if (path !== base()) return;
         const card = node("article", null, { className: "sample" });
-        const { seconds, splices, crossfade_percent: blended } = sample.metrics;
+        const { seconds, splices, crossfade_percent: blended, max_candidates: peak } = sample.metrics;
         const joins = Number.isFinite(blended) ? ` · ${splices} joins · ${blended}% of samples crossfaded` : "";
-        card.append(node("h3", labelOf(key)), node("p", `${seconds.toFixed(1)} seconds${joins}`),
+        const search = Number.isFinite(peak) ? ` · Up to ${peak.toLocaleString()} candidates per step in this sample` : "";
+        card.append(node("h3", labelOf(key)), node("p", `${seconds.toFixed(1)} seconds${joins}${search}`),
           audioControls(`${path}/samples/${sample.id}`, labelOf(key), true));
         $("samples").append(card);
       } catch (failure) { failures.push(`${labelOf(key)} ${failure.message}`); }
