@@ -41,7 +41,7 @@ All training methods share phone timings from Montreal Forced Aligner (MFA). In 
 
 ### Searching recorded units
 
-CLUNITS, Multisyn and Hybrid consider every matching recording at each step. **Type & Talk** shows the largest number of candidates at any one step in each sample, including pauses. The number depends on the text and the recordings. A larger inventory can make synthesis slower, especially for common sounds.
+CLUNITS, Multisyn and Hybrid consider every matching recording at each step. The number of candidates depends on the text and the recordings. A larger inventory can make synthesis slower, especially for common sounds.
 
 * **CLUNITS** uses a decision tree to identify likely recordings of a whole phone. The search can choose any recorded instance of that phone, including one outside the predicted cluster. It favors natural continuations and compares the sound at possible joins. Festival then joins the selected recordings.
 * **Multisyn** searches the recorded transitions between pairs of phones (diphones). Both pruning beams are disabled so that a locally expensive choice can still win on the cost of the whole sequence.
@@ -50,9 +50,9 @@ The first use of an older CLUNITS voice builds a local acoustic index. Rebuild i
 
 ### Hybrid Unit Selection
 
-The hybrid network predicts acoustic features from neighboring sounds, stress and position in the phrase. It trains for up to 200 epochs, checking its predictions on a separate set of whole clips after each epoch. Training stops after 20 epochs without a meaningful improvement. **Manage Variants** shows the best epoch used for speech and its validation error. This error measures acoustic prediction accuracy. Use **Type & Talk** to judge how the voice sounds on new text.
+The hybrid network predicts acoustic features from neighboring sounds, stress and position in the phrase. It trains for up to 200 epochs, checking its predictions on a separate set of whole clips after each epoch. Training stops after 20 epochs without a meaningful improvement. The saved network uses the weights from the epoch with the lowest validation error. Use **Type & Talk** to judge how the voice sounds on new text.
 
-The search considers every matching recorded half-phone. It favors continuous stretches of speech and compares pitch, voicing, level and timbre at potential joins. Continuous audio is copied directly. Where the source changes, the engine aligns the waveforms and crossfades at most 4 milliseconds. **Type & Talk** reports the number of joins and the percentage of samples crossfaded.
+The search considers every matching recorded half-phone. It favors continuous stretches of speech and compares pitch, voicing, level and timbre at potential joins. Continuous audio is copied directly. Where the source changes, the engine aligns the waveforms and crossfades at most 4 milliseconds.
 
 Previously built hybrid voices can use the full search immediately. Rebuild them to train the phrase-aware network and measure each recording's word boundaries and pitch at the joins.
 

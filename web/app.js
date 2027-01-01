@@ -221,9 +221,7 @@ function renderJobs(jobs) {
         ? `${method} (${variant + 1}/${job.settings.variants.length}) · ${job.stage}` : job.stage;
       const count = job.total > 0
         ? ` · ${job.done ?? 0}/${job.total}${job.metrics?.unit ? " " + job.metrics.unit : ""}` : "";
-      const best = job.metrics?.unit === "epochs" && job.metrics.best_epoch
-        ? ` · Best epoch ${job.metrics.best_epoch} (validation error ${job.metrics.best_rmse})` : "";
-      current.textContent = stage + count + best;
+      current.textContent = stage + count;
     }
     if (progress) {
       const percent = job.state === "completed" ? 100 : Number.isFinite(job.percent) ? job.percent :
@@ -286,13 +284,6 @@ function renderVariants(data) {
     const state = node("td", (voice.state === "review" ? "Needs listening review" : voice.state) +
       (data.default === key && voice.state === "ready" ? " · Default" : "") +
       (voice.installed && voice.state === "ready" ? " · NVDA" : ""));
-    const training = voice.metrics?.hybrid_training;
-    if (training) {
-      const summary = training.epochs_trained < training.epoch_limit ? "Stopped early after" : "Completed";
-      state.append(node("p", `${summary} ${training.epochs_trained} of ${training.epoch_limit} epochs. ` +
-        `Using epoch ${training.best_epoch}. Validation error (RMSE) ${training.validation_rmse.toFixed(4)} ` +
-        `on ${training.validation_clips} held-out clips.`));
-    }
     const actions = node("td");
     if (voice.state === "ready") {
       actions.append(button(`Make ${labelOf(key)} the default`, () => manage("default", key)),
@@ -405,8 +396,6 @@ const selectedMethods = () => choices().filter((input) => input.checked).map((in
 function updateBuildSelection() {
   const selected = selectedMethods();
   $("build-selection").textContent = `${selected.length} selected` + (selected.length ? `. ${selected.map(labelOf).join(", ")}` : ".");
-  $("hybrid-info").hidden = !selected.includes("hybrid");
-  $("unit-search-info").hidden = !selected.some(method => ["clunits", "multisyn", "hybrid"].includes(method));
   $("build-form").querySelector('button[type="submit"]').disabled = !selected.length;
 }
 
@@ -452,10 +441,7 @@ async function speak() {
         const sample = await api(`${path}/speak`, "POST", { text, variant: key });
         if (path !== base()) return;
         const card = node("article", null, { className: "sample" });
-        const { seconds, splices, crossfade_percent: blended, max_candidates: peak } = sample.metrics;
-        const joins = Number.isFinite(blended) ? ` · ${splices} joins · ${blended}% of samples crossfaded` : "";
-        const search = Number.isFinite(peak) ? ` · Up to ${peak.toLocaleString()} candidates per step in this sample` : "";
-        card.append(node("h3", labelOf(key)), node("p", `${seconds.toFixed(1)} seconds${joins}${search}`),
+        card.append(node("h3", labelOf(key)), node("p", `${sample.metrics.seconds.toFixed(1)} seconds`),
           audioControls(`${path}/samples/${sample.id}`, labelOf(key), true));
         $("samples").append(card);
       } catch (failure) { failures.push(`${labelOf(key)} ${failure.message}`); }
