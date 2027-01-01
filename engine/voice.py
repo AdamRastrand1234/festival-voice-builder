@@ -26,6 +26,7 @@ BASE = Path(os.environ.get("FVB_ENGINE_DATA", "/var/lib/fvb"))
 FESTVOX = Path("/opt/fvb/festvox")
 PREFIX = "fvb_custom_recorded"
 RATE = 22050
+MFA_ALIGNMENT = "alignment-mfa-3state"
 VOICE_ID = re.compile(r"[a-z0-9][a-z0-9_-]{0,89}\Z")
 CLUNIT_PROFILES = {"basic": 48, "standard": 30, "high": 20, "maximum": 12}
 CLUSTER_PROFILES = {"basic": (100, 320, 3), "standard": (55, 220, 5),
@@ -870,6 +871,8 @@ def project_address(identifier):
 
 def model_alignment(address, work):
     model = load_json(work / "model.json")
+    if model.get("alignment_states") == 3:
+        return address / MFA_ALIGNMENT
     return address / ("alignment-mfa" if model.get("aligner") == "mfa" else "alignment")
 
 
@@ -889,16 +892,20 @@ def train_variant(args, training):
     address = project_address(args.voice)
     from mfa_alignment import align_mfa
 
-    aligned = address / "alignment-mfa"
+    aligned = address / MFA_ALIGNMENT
     work = variant_address(address, args.method, args.profile, args.generation)
     work.mkdir(parents=True, exist_ok=True)
-    if (work / "lab").is_symlink() and (work / "lab").resolve().parent != aligned:
-        raise ValueError("Use a new --generation to retrain an existing Festival-aligned voice with MFA.")
+    if (work / "lab").is_symlink():
+        # A resumed generation must keep the alignment its checkpoints used.
+        aligned = (work / "lab").resolve().parent
+        if aligned not in (address / MFA_ALIGNMENT, address / "alignment-mfa"):
+            raise ValueError("Use a new --generation to retrain an existing Festival-aligned voice with MFA.")
     align_mfa(aligned, args.clips, args.wavs, args.language)
     if args.alignment:
         emit("Saving phone alignment timestamps")
         export_alignment(aligned, args.alignment)
         training.advance()
+    training_metrics = {}
     if args.method == "clunits":
         build_clunits(work, aligned, args.profile)
     elif args.method in CLUSTER_METHODS:
@@ -908,7 +915,7 @@ def train_variant(args, training):
         build_multisyn(work, aligned, args.profile)
     elif args.method == "hybrid":
         from hybrid import build_hybrid
-        build_hybrid(work, aligned, args.profile)
+        training_metrics["hybrid_training"] = build_hybrid(work, aligned, args.profile)
     elif args.method == "hts":
         from hts_voice import build_hts
         build_hts(work, aligned, args.profile)
@@ -919,10 +926,13 @@ def train_variant(args, training):
     emit("Validating speech from new text")
     metrics = synthesize(work, args.method, args.profile, sentence, work / "verified.wav", args.language,
                          source["inventory"])
+    metrics.update(training_metrics)
     if args.proof:
         shutil.copyfile(work / "verified.wav", args.proof)
     model = {"method": args.method, "profile": args.profile, "aligner": "mfa",
              "language": args.language, "metrics": metrics, "clips": len(source["files"])}
+    if aligned.name == MFA_ALIGNMENT:
+        model["alignment_states"] = 3
     if args.method in PARAMETRIC_METHODS:
         model["vocoder"] = "vocos"
     record_json(work / "model.json", model)

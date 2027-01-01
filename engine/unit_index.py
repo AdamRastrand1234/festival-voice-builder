@@ -25,6 +25,10 @@ def unit_index(work, aligned, method, destination):
                 label = name.split("_", 1)[0]
                 when = float(center)
                 labs = segments(clip)
+                # Legacy Festival catalogues can retain a predicted final
+                # pause after the last recorded label. It has no audio.
+                if label == "pau" and labs and float(first) >= labs[-1][2] - 1e-5:
+                    continue
                 context = []
                 for i, (_, start, end) in enumerate(labs):
                     if start <= when < end:

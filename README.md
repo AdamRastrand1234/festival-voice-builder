@@ -37,7 +37,17 @@ If you are updating an older installation, run `install.bat` once to install the
 
 You can train variants of the same voice project with CLUNITS, Multisyn, Hybrid Unit Selection, Standard ClusterGen, Random Forest ClusterGen, and HMM / HTS. Each method trains one variant at Maximum Quality. Both ClusterGen methods and HMM / HTS use [Vocos](https://huggingface.co/charactr/vocos-mel-24khz) for waveform synthesis. The app builds Vocos input from each model's predicted F0 and mel-cepstra. The model runs locally on the CPU and the app returns 22,050 Hz WAV audio.
 
-All training methods share phone timings from Montreal Forced Aligner (MFA). In each of the 25 supported languages, MFA trains locally on the prepared clips using the same eSpeak NG pronunciations that Festival uses for text input. Clips with usable alignments are reused across variants. Run `stop.bat` before updating an existing installation with `install.bat`. Rebuild previously trained voices to use MFA timing.
+All training methods share phone timings from Montreal Forced Aligner (MFA). In each of the 25 supported languages, MFA trains locally on the prepared clips using the same eSpeak NG pronunciations that Festival uses for text input. New alignments require three acoustic states per speech sound to avoid collapsing a phone to one frame. Clips with usable alignments are reused across variants. Run `stop.bat` before updating an existing installation with `install.bat`. Rebuild a previously trained variant in **Voice Settings → Manage Variants** to use the new timings.
+
+### Hybrid Unit Selection
+
+The hybrid network predicts acoustic features from neighboring sounds, stress and position in the phrase. It trains for up to 200 epochs, checking its predictions on a separate set of whole clips after each epoch. Training stops after 20 epochs without a meaningful improvement. **Manage Variants** shows the best epoch used for speech and its validation error. This error measures acoustic prediction accuracy. Use **Type & Talk** to judge how the voice sounds on new text.
+
+The search considers every matching recorded half-phone. It favors continuous stretches of speech and compares pitch, voicing, level and timbre at potential joins. Continuous audio is copied directly. Where the source changes, the engine aligns the waveforms and crossfades at most 4 milliseconds. **Type & Talk** reports the number of joins and the percentage of samples crossfaded. Recordings with more candidates can take longer to search.
+
+Previously built hybrid voices can use the full search immediately. Rebuild them to train the phrase-aware network and measure each recording's word boundaries and pitch at the joins.
+
+### Other variants and NVDA
 
 Existing ClusterGen and HMM / HTS models use Vocos for new speech after the runtime update. Training uses the available CPU threads for independent work and limits memory-intensive stages to fit available RAM. On Windows, the training processes and engine run at reduced priority so other apps can take priority when they need CPU time. The two ClusterGen methods share prepared training data and reuse a duration tree when its inputs and fitting settings match. The build shows how many pitch and spectral trees have finished.
 

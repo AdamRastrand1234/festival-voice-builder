@@ -7,7 +7,7 @@ import shutil
 import sys
 
 from voice import (ENVIRONMENT, checkpoint, emit, initialize_alignment, load_json,
-                   prompt_batches, record_json, tool)
+                   prompt_batches, record_json, replace, tool)
 from resources import MIB, worker_count
 
 
@@ -56,7 +56,14 @@ def run_mfa(work):
             shutil.rmtree(directory)
     scratch.mkdir()
     config = scratch / "single-voice.yaml"
-    clips = len(load_json(work / "source.json")["files"])
+    source = load_json(work / "source.json")
+    clips = len(source["files"])
+    # MFA normally permits skipping straight from the first state to the exit.
+    # When a phone collapses to a single frame throughout a recording, neither
+    # of its halves is usable. Give every non-silence phone three emitting states.
+    topology = scratch / "phone-states.yaml"
+    topology.write_text("".join(f"{phone}: {{min_states: 3, max_states: 3}}\n"
+                                for phone in sorted(source["inventory"].values())), encoding="ascii")
     leaves = min(1000, max(128, 2 * clips))
     monophone_iterations, triphone_iterations = 22, 24
     config.write_text(f"""training:
@@ -82,7 +89,7 @@ def run_mfa(work):
 
     tool(work, "MFA phone alignment", binary, "train", work / "mfa-corpus", work / "mfa.dict",
          scratch / "acoustic.zip", "--output_directory", output, "--output_format", "json",
-         "--temp_directory", scratch, "--config_path", config,
+         "--temp_directory", scratch, "--config_path", config, "--topology_path", topology,
          "--num_jobs", str(worker_count(clips, memory_per_worker=160 * MIB)),
          "--single_speaker", "--overwrite", environment={"PATH": f"{binary.parent}:{ENVIRONMENT['PATH']}",
                                      "MFA_ROOT_DIR": str(scratch), "OPENBLAS_NUM_THREADS": "1",
@@ -135,6 +142,23 @@ def import_labels(work):
     record_json(source_path, source)
 
 
+def build_utterances(work, files, heap):
+    # Festival predicts a trailing silence even when the recording ends in
+    # speech. FestVox normally stops merging as soon as the last MFA label
+    # is consumed, leaving the predicted pause with an unrelated end time.
+    script = work / "festvox/build_clunits.scm"
+    original = "(while (and segments actual-segments)\n      (cond"
+    aligned = """(while (and segments
+                (or actual-segments (string-equal (item.name (car segments)) silence)))
+      (cond
+       ((not actual-segments)
+        (item.delete (car segments))
+        (set! segments (cdr segments)))"""
+    if aligned not in script.read_text(encoding="utf-8"):
+        replace(script, original, aligned)
+    prompt_batches(work, "build_utts", files, "festival/utts/%s.utt", heap)
+
+
 def align_mfa(work, manifest, wav_directory, language):
     work.mkdir(parents=True, exist_ok=True)
     checkpoint(work, "Preparing shared Festival pronunciation data",
@@ -145,5 +169,4 @@ def align_mfa(work, manifest, wav_directory, language):
     heap = max(4000000, min(len(files) * 9500, 36000000))
     checkpoint(work, "Generating Festival phone and syllable sequences",
                lambda: prompt_batches(work, "build_prompts", files, "prompt-utt/%s.utt", heap))
-    checkpoint(work, "Saving aligned Festival utterances",
-               lambda: prompt_batches(work, "build_utts", files, "festival/utts/%s.utt", heap))
+    checkpoint(work, "Saving aligned Festival utterances", lambda: build_utterances(work, files, heap))

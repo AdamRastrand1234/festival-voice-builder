@@ -1,4 +1,4 @@
-"""Acoustic-model-guided half-phone selection with pitch-synchronous spectral joins."""
+"""Acoustic-model-guided selection and joining of recorded half-phones."""
 
 from functools import lru_cache, partial
 import hashlib
@@ -11,15 +11,18 @@ import wave
 import numpy as np
 from threadpoolctl import threadpool_limits
 
+from hybrid_selection import (RATE, assemble, pause_cut, phone_distances, prepare_selection,
+                              select_units, word_positions)
 from linguistics import Pronouncer, encode, scheme_string
 from multisyn import load_track
 from resources import MIB, cpu_threads, map_tasks
 
-RATE = 22050
 FFT = 512
 BANDS = 22
-PROFILES = {"basic": (48, 12, 12, 3), "standard": (80, 20, 22, 3),
-            "high": (128, 28, 40, 5), "maximum": (192, 36, 64, 7)}
+HIDDEN = 192
+MAX_EPOCHS = 200
+PATIENCE = 20
+INPUT_VERSION = 2
 
 
 def filter_bank():
@@ -66,11 +69,12 @@ def scheme_dump():
   (let ((out (fopen path "w")) (last 0.0))
     (mapcar
       (lambda (item)
-        (format out "%s\\t%.8f\\t%.8f\\t%s\\t%s\\t%s\\n"
+        (format out "%s\\t%.8f\\t%.8f\\t%s\\t%s\\t%s\\t%s\\n"
           (item.name item) last (item.feat item "end")
           (item.feat item "R:SylStructure.parent.stress")
           (item.feat item "R:SylStructure.p.name")
-          (item.feat item "R:SylStructure.n.name"))
+          (item.feat item "R:SylStructure.n.name")
+          (item.feat item "R:SylStructure.parent.parent.name"))
         (set! last (item.feat item "end")))
       (utt.relation.items utt 'Segment))
     (fclose out)))
@@ -80,17 +84,39 @@ def scheme_dump():
 def phones_from_file(path):
     phones = []
     for line in path.read_text(encoding="ascii").splitlines():
-        label, start, end, stress, previous, following = line.split("\t")
+        label, start, end, stress, previous, following, word = line.split("\t")
         phones.append((label, float(start), float(end), int(stress in {"1", "2"}),
-                       int(previous == "0"), int(following == "0")))
+                       int(previous == "0"), int(following == "0"), word))
     return phones
 
 
 def contextual_phones(phones, inventory):
     boundary = inventory["pau"]
     labels = [boundary, boundary, *[inventory[phone[0]] for phone in phones], boundary, boundary]
-    for index, (_, first, last, stress, begins, ends) in enumerate(phones):
-        yield first, last, labels[index:index + 5], stress, begins, ends
+    for index, (_, first, last, stress, begins, ends, word) in enumerate(phones):
+        yield first, last, labels[index:index + 5], stress, begins, ends, word
+
+
+def edge_features(signal, position, period):
+    """Measure pitch, periodicity and level at the actual cut without changing PCM."""
+    # FestVox interpolates F0 through unvoiced consonants. Check its estimate
+    # against the waveform and suppress the pitch cost on aperiodic sounds.
+    period = max(45, min(440, period or 154))
+    length = max(220, 2 * period)
+    span = round(0.18 * period)
+    window = frame(signal, position, length + period + span)
+    window -= window.mean()
+    reference = window[:length]
+    search = window[period - span:]
+    energy = np.r_[0., np.cumsum(search**2, dtype=np.float64)]
+    power = energy[length:] - energy[:-length] + reference @ reference
+    scores = 2 * np.correlate(search, reference, mode="valid") / np.maximum(1e-10, power)
+    lags = np.arange(-span, span + 1)
+    best = np.argmax(scores - 0.1 * np.abs(lags) / period)
+    voicing = np.clip((scores[best] - 0.25) / 0.55, 0, 1)
+    start = len(window) // 2 - length // 2
+    level = 10 * np.log10(1e-8 + np.mean(window[start:start + length]**2))
+    return period + lags[best], voicing, level
 
 
 def recorded_half_phones(aligned, prompts, inventory, clip):
@@ -99,8 +125,8 @@ def recorded_half_phones(aligned, prompts, inventory, clip):
     marks = np.asarray([frame[0] for frame in load_track(aligned / "pm" / f"{identifier}.pm")]) * RATE
     pitch = np.asarray(load_track(aligned / "f0" / f"{identifier}.f0"))
     segments = phones_from_file(prompts / f"{identifier}.tsv")
-    contexts, flags, ranges, features, joins = [], [], [], [], []
-    for onset, end, context, stress, begins, ends in contextual_phones(segments, inventory):
+    contexts, flags, ranges, features, joins, edges, words = [], [], [], [], [], [], []
+    for onset, end, context, stress, begins, ends, word in contextual_phones(segments, inventory):
         first = min(len(signal) - 2, max(0, round(onset * RATE)))
         last = min(len(signal), max(first + 2, round(end * RATE)))
         midpoint = closest_pitch_mark(marks, (first + last) // 2, first, last)
@@ -110,6 +136,9 @@ def recorded_half_phones(aligned, prompts, inventory, clip):
                 (first, midpoint, left, midpoint_spectrum), (midpoint, last, midpoint_spectrum, right))):
             middle = (start + stop) // 2
             period = measure_period(pitch, middle / RATE)
+            left_info = (edges[-1][1] if ranges and start == ranges[-1][2]
+                         else edge_features(signal, start, round(period)))
+            edges.append((left_info, edge_features(signal, stop, round(period))))
             acoustic = spectrum(signal, middle)
             rms = np.sqrt(np.mean(np.square(signal[start:stop])))
             features.append([np.log((stop - start) / RATE), np.log(max(1, period)), np.log(max(rms, 1e-5)), *acoustic])
@@ -117,7 +146,10 @@ def recorded_half_phones(aligned, prompts, inventory, clip):
             contexts.append(context)
             flags.append([half, stress, begins, ends])
             ranges.append([index, start, stop, round(period)])
-    return contexts, flags, ranges, features, joins
+        words.append(word)
+    # Keep one compact array per clip rather than millions of Python floats.
+    return (np.asarray(contexts, np.int32), np.asarray(flags, np.int8), np.asarray(ranges, np.int32),
+            np.asarray(features, np.float32), np.asarray(joins, np.float32), np.asarray(edges, np.float32), words)
 
 
 def closest_pitch_mark(marks, sample, first, last):
@@ -128,9 +160,12 @@ def closest_pitch_mark(marks, sample, first, last):
 
 
 def measure_period(pitch_range, center):
-    nearest = np.argmin(np.abs(pitch_range[:, 0] - center)) if len(pitch_range) else None
-    if nearest is None:
+    if not len(pitch_range):
         return 0
+    times = pitch_range[:, 0]
+    nearest = int(np.searchsorted(times, center))
+    if nearest and (nearest == len(times) or center - times[nearest - 1] <= times[nearest] - center):
+        nearest -= 1
     instant, valid, frequency = pitch_range[nearest][:3]
     if valid and abs(instant - center) < 0.025 and 45 <= frequency <= 500:
         return RATE / frequency
@@ -144,6 +179,24 @@ def encode_predictors(context, flags, count):
     result[rows, np.arange(slots) * count + context] = 1.0
     result[:, slots * count:] = flags
     return result
+
+
+def phrase_predictors(context, flags, clips=None):
+    """Relative position and distance to both ends of a spoken phrase."""
+    pause = context[:, 2] == 0
+    positions = np.arange(len(context))
+    starts = np.where(pause, positions, -1)
+    ends = np.where(pause, positions, len(context))
+    if clips is not None:
+        # A clip without edge silence must not pick up a neighbor's position.
+        boundaries = np.flatnonzero(clips[1:] != clips[:-1])
+        starts[boundaries + 1] = np.maximum(starts[boundaries + 1], boundaries)
+        ends[boundaries] = np.minimum(ends[boundaries], boundaries + 1)
+    before = positions - np.maximum.accumulate(starts)
+    after = np.minimum.accumulate(ends[::-1])[::-1] - positions
+    length = np.maximum(1, before + after)
+    return np.column_stack((flags, before / length, np.exp(-before / 10),
+                            np.exp(-after / 10), np.log1p(length) / 5)).astype(np.float32)
 
 
 def network_threads(inputs, hidden):
@@ -166,18 +219,38 @@ def network_threads(inputs, hidden):
     return min(times, key=times.get)
 
 
-def fit(features, flags, targets, clips, phone_count, hidden, epochs):
+def validation_error(features, flags, target, test, phone_count, weights, biases):
+    """Keep the one-hot validation matrix bounded even for long recordings."""
+    squared = 0.0
+    for start in range(0, len(test), 1024):
+        indexes = test[start:start + 1024]
+        inputs = encode_predictors(features[indexes], flags[indexes], phone_count)
+        error = predict(inputs, weights, biases) - target[indexes]
+        squared += np.sum(error**2, dtype=np.float64)
+    return float(np.sqrt(squared / (len(test) * target.shape[1])))
+
+
+def fit(features, flags, targets, clips, phone_count, hidden, epochs, *, report=None):
+    if epochs < 1:
+        raise ValueError("Hybrid training needs at least one epoch.")
     rng = np.random.default_rng(907)
-    if len(clips) < 2:
-        raise ValueError("The recording yielded too few acoustic examples for training.")
     groups = np.unique(clips)
-    validation = np.isin(clips, groups[::10]) if len(groups) > 1 else np.arange(len(clips)) % 10 == 0
+    if len(groups) < 2:
+        raise ValueError("Hybrid training needs at least two clips to validate on separate speech.")
+    validation = np.isin(clips, groups[::10])
     train = np.flatnonzero(~validation)
     test = np.flatnonzero(validation)
+    # A missing pitch mark is not a one-sample pitch period. Keep unpitched
+    # examples neutral so the model learns the variation within pitched speech.
+    targets = np.array(targets, dtype=np.float32, copy=True)
+    pitched = targets[:, 1] > 0
+    if (pitched & ~validation).any():
+        targets[~pitched, 1] = targets[pitched & ~validation, 1].mean()
     mean = np.mean(targets[train], axis=0)
     scale = np.maximum(np.std(targets[train], axis=0), 0.12)
-    target = (targets - mean) / scale
-    sizes = [features.shape[1] * phone_count + flags.shape[1], hidden, hidden, target.shape[1]]
+    targets -= mean
+    targets /= scale
+    sizes = [features.shape[1] * phone_count + flags.shape[1], hidden, hidden, targets.shape[1]]
     weights = [rng.normal(0, np.sqrt(2 / size), (size, width)).astype(np.float32)
                for size, width in zip(sizes, sizes[1:])]
     biases = [np.zeros(size, dtype=np.float32) for size in sizes[1:]]
@@ -185,16 +258,18 @@ def fit(features, flags, targets, clips, phone_count, hidden, epochs):
     first = [np.zeros_like(value) for value in parameters]
     second = [np.zeros_like(value) for value in parameters]
     iteration = 0
-    for epoch in range(epochs):
+    best_error = reference = float("inf")
+    learning_rate = 0.0025
+    stale = 0
+    for epoch in range(1, epochs + 1):
         rng.shuffle(train)
-        learning_rate = 0.0025 * (1 - 0.65 * epoch / epochs)
         for start in range(0, len(train), 256):
             indexes = train[start:start + 256]
             matrix = encode_predictors(features[indexes], flags[indexes], phone_count)
             activation = np.maximum(0, matrix @ weights[0] + biases[0])
             inner = np.maximum(0, activation @ weights[1] + biases[1])
             output = inner @ weights[2] + biases[2]
-            delta3 = np.clip(output - target[indexes], -3, 3) / len(indexes)
+            delta3 = np.clip(output - targets[indexes], -3, 3) / len(indexes)
             delta2 = (delta3 @ weights[2].T) * (inner > 0)
             delta1 = (delta2 @ weights[1].T) * (activation > 0)
             gradients = [matrix.T @ delta1, activation.T @ delta2, inner.T @ delta3,
@@ -206,14 +281,30 @@ def fit(features, flags, targets, clips, phone_count, hidden, epochs):
                 m2 *= 0.999
                 m2 += 0.001 * gradient**2
                 value -= learning_rate * (m1 / (1 - 0.9**iteration)) / (np.sqrt(m2 / (1 - 0.999**iteration)) + 1e-7)
-        if epoch == 0 or (epoch + 1) % 4 == 0 or epoch == epochs - 1:
-            from voice import emit
-            emit("Training hybrid network", done=epoch + 1, total=epochs, unit="epochs")
-    validation = encode_predictors(features[test], flags[test], phone_count)
-    expected = target[test]
-    predicted = predict(validation, weights, biases)
-    rmse = float(np.sqrt(np.mean((predicted - expected)**2)))
-    return weights, biases, mean, scale, rmse
+        error = validation_error(features, flags, targets, test, phone_count, weights, biases)
+        if not np.isfinite(error):
+            raise ValueError("The hybrid network produced a non-finite validation error.")
+        if error < best_error:
+            best_error = error
+            best_epoch = epoch
+            best_weights = [value.copy() for value in weights]
+            best_biases = [value.copy() for value in biases]
+        # Always keep the true minimum. Tiny fluctuations should not reset patience.
+        if error < reference - 0.0001:
+            reference = error
+            stale = 0
+        else:
+            stale += 1
+            if stale in (5, 10, 15):
+                learning_rate = max(0.0001, learning_rate * 0.5)
+        if report:
+            report("Training hybrid network", done=epoch, total=epochs, unit="epochs",
+                   validation_rmse=round(error, 5), best_epoch=best_epoch, best_rmse=round(best_error, 5))
+        if stale >= PATIENCE:
+            break
+    metrics = {"epochs_trained": epoch, "epoch_limit": epochs, "best_epoch": best_epoch,
+               "validation_rmse": best_error, "validation_clips": len(groups[::10])}
+    return best_weights, best_biases, mean, scale, metrics
 
 
 def predict(matrix, weights, biases):
@@ -223,14 +314,13 @@ def predict(matrix, weights, biases):
 
 
 def build_hybrid(work, aligned, profile):
-    from voice import checkpoint, emit, f0_features, link, load_json, make_model_tree, record_json, tool, unit_features
+    from voice import checkpoint, emit, f0_features, load_json, make_model_tree, record_json, tool, unit_features
 
     unit_features(aligned)
     data = load_json(aligned / "source.json")
     files = data["files"]
     symbols = ["pau", *sorted(data["inventory"].values())]
     inventory = {phone: index for index, phone in enumerate(symbols)}
-    hidden, epochs, _, _ = PROFILES[profile]
 
     def acoustic_database():
         f0_features(aligned, files)
@@ -244,119 +334,67 @@ def build_hybrid(work, aligned, profile):
                           f'"hybrid-phones/{identifier}.tsv")')
         script.write_text("\n".join(scheme), encoding="ascii")
         tool(work, "label-half-phone-contexts", "festival", "--heap", "10000000", "-b", script)
-        contexts, flags, ranges, features, joins = [], [], [], [], []
+        columns = {key: [] for key in ("contexts", "flags", "ranges", "features", "joins", "edges")}
+        vocabulary = {"0": 0}
+        word_ids = []
         operation = partial(recorded_half_phones, aligned, prompts, inventory)
         with threadpool_limits(limits=1, user_api="blas"):
             for index, clip in enumerate(map_tasks(operation, list(enumerate(files)),
                                                    memory_per_worker=64 * MIB), 1):
-                for destination, values in zip((contexts, flags, ranges, features, joins), clip, strict=True):
-                    destination.extend(values)
+                if len(clip[0]):
+                    for destination, values in zip(columns.values(), clip[:-1], strict=True):
+                        destination.append(values)
+                    ids = [vocabulary.setdefault(word, len(vocabulary)) for word in clip[-1]]
+                    word_ids.append(np.repeat(np.asarray(ids, np.int32), 2))
                 if index % 20 == 0 or index == len(files):
                     emit("Analyzing recorded half-phones", done=index, total=len(files), unit="clips")
-        np.savez(work / "recorded-units.part.npz", contexts=np.asarray(contexts, np.int32),
-                 flags=np.asarray(flags, np.int8), ranges=np.asarray(ranges, np.int32),
-                 features=np.asarray(features, np.float32), joins=np.asarray(joins, np.float32))
+        if not columns["contexts"]:
+            raise ValueError("The recording yielded no aligned half-phones.")
+        columns["words"] = word_ids
+        ipa = {symbol: phone for phone, symbol in data["inventory"].items()}
+        distances = phone_distances([ipa.get(symbol, "pau") for symbol in symbols])
+        # Release each set of per-clip arrays before allocating the next column.
+        for key in columns:
+            columns[key] = np.concatenate(columns[key])
+        np.savez(work / "recorded-units.part.npz", phone_distances=distances, **columns)
         (work / "recorded-units.part.npz").replace(work / "recorded-units.npz")
-        record_json(work / "hybrid.json", {"files": files, "symbols": symbols, "method": "acoustic-guided half-phone selection"})
+        record_json(work / "hybrid.json", {"files": files, "symbols": symbols, "vocabulary": vocabulary,
+                                         "method": "acoustic-guided half-phone selection"})
 
     def fit_network():
         with np.load(work / "recorded-units.npz") as audio:
-            contexts, flags = audio["contexts"], audio["flags"]
-            threads = network_threads(contexts.shape[1] * len(symbols) + flags.shape[1], hidden)
+            contexts, clips = audio["contexts"], audio["ranges"][:, 0]
+            flags = phrase_predictors(contexts, audio["flags"], clips)
+            threads = network_threads(contexts.shape[1] * len(symbols) + flags.shape[1], HIDDEN)
             with threadpool_limits(limits=threads, user_api="blas"):
-                w, b, mean, scale, rmse = fit(contexts, flags, audio["features"], audio["ranges"][:, 0],
-                                               len(symbols), hidden, epochs)
+                w, b, mean, scale, metrics = fit(contexts, flags, audio["features"], clips,
+                                                 len(symbols), HIDDEN, MAX_EPOCHS, report=emit)
         np.savez(work / "network.part.npz", w0=w[0], w1=w[1], w2=w[2], b0=b[0], b1=b[1], b2=b[2],
-                 mean=mean, scale=scale, validation_rmse=rmse)
+                 mean=mean, scale=scale, input_version=INPUT_VERSION, **metrics)
         (work / "network.part.npz").replace(work / "network.npz")
-        emit("Hybrid acoustic model saved", normalized_held_out_rmse=round(rmse, 4), layers=[hidden, hidden])
+        emit("Hybrid acoustic model saved", **metrics, layers=[HIDDEN, HIDDEN])
 
-    checkpoint(work, "Indexing recorded half-phones and their acoustic features", acoustic_database)
-    checkpoint(work, "Fitting the hybrid acoustic network", fit_network)
-
-
-def select_units(database, context, flags, predicted, limit):
-    choices = []
-    losses = []
-    history = []
-    for position, (target, settings, forecast) in enumerate(zip(context, flags, predicted)):
-        candidates = database["by_phone"][(int(target[2]), int(settings[0]))]
-        actuals = database["features"][candidates]
-        residual = actuals - forecast
-        acoustic = 0.70 * np.mean(residual[:, 3:] ** 2, axis=1) + 0.12 * np.sum(residual[:, :3] ** 2, axis=1)
-        context_cost = (database["contexts"][candidates] != target) @ np.asarray([0.11, 0.28, 0, 0.29, 0.12])
-        target_cost = acoustic + context_cost + 0.09 * np.sum(database["flags"][candidates] != settings, axis=1)
-        best = np.argpartition(target_cost, min(len(candidates) - 1, limit - 1))[:limit]
-        current = candidates[best]
-        current_cost = target_cost[best]
-        if position:
-            previous = choices[-1]
-            left = database["join"][previous, 1]
-            right = database["join"][current, 0]
-            join = np.mean((left[:, None, :] - right[None, :, :]) ** 2, axis=2)
-            previous_ranges, current_ranges = database["ranges"][previous], database["ranges"][current]
-            same_clip = previous_ranges[:, 0, None] == current_ranges[None, :, 0]
-            same_time = abs(previous_ranges[:, 2, None] - current_ranges[None, :, 1]) <= 2
-            continuous = same_clip & same_time
-            weights = losses[-1][:, None] + np.where(continuous, -0.5, 0.33 + 0.40 * join)
-            source = np.argmin(weights, axis=0)
-            current_cost += weights[source, np.arange(len(current))]
-            history.append(source)
-        choices.append(current)
-        losses.append(current_cost)
-    selected = []
-    best = int(np.argmin(losses[-1]))
-    for step in range(len(choices) - 1, -1, -1):
-        selected.append(int(choices[step][best]))
-        if step:
-            best = int(history[step - 1][best])
-    return list(reversed(selected))
+    checkpoint(work, "Indexing recorded half-phones, words and acoustic boundaries", acoustic_database)
+    checkpoint(work, "Fitting the phrase-aware hybrid network with early stopping", fit_network)
+    with np.load(work / "network.npz") as network:
+        return {key: network[key].item() for key in
+                ("epochs_trained", "epoch_limit", "best_epoch", "validation_rmse", "validation_clips")}
 
 
-def spectral_join(left, left_edge, right, right_edge, spacing, periods):
-    half = periods // 2
-    size = 2 * spacing
-    extent = (half + 1) * spacing
-    buffer = np.zeros(2 * extent, dtype=np.float32)
-    weights = np.zeros_like(buffer)
-    window = np.hanning(size).astype(np.float32)
-    for step in range(-half, half + 1):
-        offset = step * spacing
-        mix = (step + half) / (2 * half)
-        a = np.fft.rfft(frame(left, left_edge + offset, size) * window)
-        b = np.fft.rfft(frame(right, right_edge + offset, size) * window)
-        joined = np.fft.irfft((1 - mix) * a + mix * b, n=size)
-        start = extent + offset - spacing
-        buffer[start:start + size] += joined * window
-        weights[start:start + size] += window**2
-    return buffer / np.maximum(weights, 0.0001), extent
-
-
-def render_selection(work, database, sequence, files, periods):
+def render_selection(work, database, sequence, files, stats=None):
     @lru_cache(maxsize=24)
     def recording(index):
         return read_pcm(work / "wav" / (files[index] + ".wav"))
 
     units = database["ranges"][sequence]
-    clips = [recording(index)[first:last] for index, first, last, _ in units]
-    output = np.concatenate(clips)
-    cursor = 0
-    for i, (left, right) in enumerate(zip(units, units[1:])):
-        cursor += len(clips[i])
-        if left[0] == right[0] and abs(left[2] - right[1]) <= 2:
-            continue
-        candidates = [period for period in (left[3], right[3]) if period]
-        period = round(sum(candidates) / len(candidates)) if candidates else 110
-        width = min(len(clips[i]) // 2, len(clips[i + 1]) // 2)
-        if width < 10:
-            continue
-        blend, reach = spectral_join(recording(left[0]), left[2], recording(right[0]), right[1],
-                                     max(35, min(period, 300)), periods)
-        width = min(width, reach)
-        patch = blend[reach - width:reach + width]
-        ramp = np.minimum(1, np.hanning(2 * width) * 2.4)
-        output[cursor - width:cursor + width] = output[cursor - width:cursor + width] * (1 - ramp) + patch * ramp
-    return (np.clip(output, -1, 32767 / 32768) * 32768).astype("<i2")
+    samples = assemble(units, recording, stats)
+    # Keep the selected pause duration. Only extend digital silence up to
+    # a quiet sample if the boundary would step by more than -60 dBFS.
+    for i, edge in ((0, samples), (-1, samples[::-1])):
+        if database["contexts"][sequence[i], 2] == 0 and abs(int(edge[0])) > 32:
+            cut = pause_cut(edge, (units[i, 2] - units[i, 1]) // 2)
+            edge[:cut] = 0
+    return samples
 
 
 def hybrid_frontend():
@@ -377,11 +415,13 @@ def load_hybrid_voice(work):
     with np.load(work / "network.npz") as network:
         weights = [network[f"w{i}"] for i in range(3)]
         biases = [network[f"b{i}"] for i in range(3)]
-        database["features"] = (database["features"] - network["mean"]) / network["scale"]
-    deviations = np.maximum(np.std(database["joins"], axis=(0, 1)), 0.1)
-    database["join"] = database["joins"] / deviations
-    database["by_phone"] = {(phone, half): np.flatnonzero((database["contexts"][:, 2] == phone) &
-                               (database["flags"][:, 0] == half)) for phone in index.values() for half in [0, 1]}
+        database["input_version"] = int(network.get("input_version", 1))
+        features = database["features"]
+        if database["input_version"] >= 2:
+            features[features[:, 1] == 0, 1] = network["mean"][1]
+        features -= network["mean"]
+        features /= network["scale"]
+    prepare_selection(database, len(index))
     return model_info, index, database, weights, biases
 
 
@@ -390,11 +430,16 @@ def speak_hybrid(work, profile, text, destination, language, phone_inventory, *,
 
     start = time.monotonic()
     model_info, index, database, weights, biases = loaded or load_hybrid_voice(work)
-    _, _, limit, periods = PROFILES[profile]
+    vocabulary = model_info.get("vocabulary", {})
+    # A rare phone may be present only in clips skipped by the aligner.
+    # Let the normal pronunciation fallback find the closest recorded sound.
+    phone_inventory = {ipa: symbol for ipa, symbol in phone_inventory.items()
+                       if symbol in index and len(database["by_phone"][index[symbol], 0])}
     lookup = lookup or Pronouncer(language)
     destination.parent.mkdir(exist_ok=True, parents=True)
     staged = destination.with_suffix(".part")
     selection = hashlib.sha256()
+    stats = {"half_phones": 0, "splices": 0, "blended_samples": 0}
     with tempfile.TemporaryDirectory(prefix="hybrid-", dir=work) as temporary:
         directory = Path(temporary)
         script = [] if frontend else hybrid_frontend()
@@ -415,24 +460,32 @@ def speak_hybrid(work, profile, text, destination, language, phone_inventory, *,
             file = directory / "frontend.scm"
             file.write_text("\n".join(script), encoding="ascii")
             tool(work, f"predict-{directory.name}", "festival", "--heap", "8000000", "-b", file)
-        with wave.open(str(staged), "wb") as writer:
+        with wave.open(str(staged), "wb") as writer, threadpool_limits(limits=1, user_api="blas"):
             writer.setparams((1, 2, RATE, 0, "NONE", "not compressed"))
             for number, path in enumerate(paths):
                 phonetics = list(contextual_phones(phones_from_file(path), index))
+                if not len(database["by_phone"][0, 0]):
+                    # Tightly trimmed clips may not contain any recorded pauses.
+                    phonetics = [row for row in phonetics if row[2][2] != 0]
                 if not phonetics:
                     continue
                 context = np.asarray([row[2] for row in phonetics for _ in range(2)], dtype=np.int32)
-                flags = np.asarray([(half, *row[3:]) for row in phonetics for half in range(2)], dtype=np.int8)
-                predicted = predict(encode_predictors(context, flags, len(index)), weights, biases)
-                sequence = select_units(database, context, flags, predicted, limit)
+                flags = np.asarray([(half, *row[3:6]) for row in phonetics for half in range(2)], dtype=np.int8)
+                labels = [row[6] for row in phonetics]
+                words = np.repeat([vocabulary.get(word, -1) for word in labels], 2)
+                positions = word_positions(np.asarray(labels))
+                inputs = phrase_predictors(context, flags) if database["input_version"] >= 2 else flags
+                predicted = predict(encode_predictors(context, inputs, len(index)), weights, biases)
+                sequence = select_units(database, context, flags, predicted, words, positions)
                 selection.update(np.asarray(sequence, dtype="<i4").tobytes())
-                pcm = render_selection(work, database, sequence, model_info["files"], periods)
+                pcm = render_selection(work, database, sequence, model_info["files"], stats)
                 writer.writeframes(pcm.tobytes())
                 if number + 1 < len(paths):
                     writer.writeframes(b"\0" * (RATE // 12 * 2))
+            stats["crossfade_percent"] = round(100 * stats["blended_samples"] / max(1, writer.getnframes()), 2)
     metrics = check_wave(staged, minimum_frames=RATE // (100 if frontend else 4))
     staged.replace(destination)
-    return {**metrics, "selection_sha256": selection.hexdigest(),
+    return {**metrics, **stats, "selection_sha256": selection.hexdigest(),
             "elapsed": round(time.monotonic() - start, 3), "sentences": len(paths)}
 
 
