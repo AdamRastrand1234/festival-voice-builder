@@ -2,8 +2,26 @@
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
   <url>
     <loc>https://adamrastrand1234.github.io/festival-voice-builder/</loc>
+    <lastmod>2027-01-01</lastmod>
   </url>
   <url>
     <loc>https://adamrastrand1234.github.io/festival-voice-builder/sv/</loc>
+    <lastmod>2027-01-01</lastmod>
+  </url>
+  <url>
+    <loc>https://adamrastrand1234.github.io/festival-voice-builder/voice-training/</loc>
+    <lastmod>2027-01-01</lastmod>
+  </url>
+  <url>
+    <loc>https://adamrastrand1234.github.io/festival-voice-builder/sv/skapa-rost/</loc>
+    <lastmod>2027-01-01</lastmod>
+  </url>
+  <url>
+    <loc>https://adamrastrand1234.github.io/festival-voice-builder/nvda/</loc>
+    <lastmod>2027-01-01</lastmod>
+  </url>
+  <url>
+    <loc>https://adamrastrand1234.github.io/festival-voice-builder/sv/nvda/</loc>
+    <lastmod>2027-01-01</lastmod>
   </url>
 </urlset>

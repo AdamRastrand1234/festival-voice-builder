@@ -1,8 +1,18 @@
 # Festival Voice Builder
 
-**Create your own text-to-speech voice from an audio recording.** Festival Voice Builder is a free, open-source Windows app with a local web interface. Train a custom voice, turn new text into WAV audio, or use the voice in the NVDA screen reader. It includes Swedish speech recognition and builds voices with Festival and FestVox.
+**Train a custom text-to-speech (TTS) voice from your own recordings on Windows.** Festival Voice Builder is a free, open-source web interface for Festival and FestVox. It runs on your PC. Add a WAV file, compare six voice training methods, then export new speech as WAV or use your voice in the NVDA screen reader.
 
-[Project website and installation guide](https://adamrastrand1234.github.io/festival-voice-builder/) · [Skapa en egen röst för talsyntes och NVDA på Windows](https://adamrastrand1234.github.io/festival-voice-builder/sv/)
+[Download ZIP for Windows](https://github.com/AdamRastrand1234/festival-voice-builder/archive/refs/heads/main.zip) · [Installation](#getting-started-on-windows) · [Train a voice from a recording](https://adamrastrand1234.github.io/festival-voice-builder/voice-training/) · [Set up the NVDA add-on](https://adamrastrand1234.github.io/festival-voice-builder/nvda/)
+
+**Svenska** · [Skapa svensk talsyntes med din egen röst](https://adamrastrand1234.github.io/festival-voice-builder/sv/). [Träna en röst från en ljudfil](https://adamrastrand1234.github.io/festival-voice-builder/sv/skapa-rost/) eller [använd rösten i NVDA](https://adamrastrand1234.github.io/festival-voice-builder/sv/nvda/). Efter installationen körs taligenkänning, träning och uppläsning lokalt.
+
+## What can I do with Festival Voice Builder?
+
+- **Train from speech or a dataset.** Import audio, video or an [LJSpeech ZIP](https://adamrastrand1234.github.io/festival-voice-builder/voice-training/#ljspeech). Review the transcript and adjust how names and numbers are read.
+- **Compare voices.** Listen to one sentence using [CLUNITS, Multisyn and Hybrid Unit Selection](#searching-recorded-units), or try [ClusterGen and HMM / HTS](#voice-variants-and-nvda).
+- **Use text to speech offline.** The [Windows app](https://adamrastrand1234.github.io/festival-voice-builder/) includes a portable copy of NVDA and the Festival Speech Synthesizer add-on. Setup downloads the required components.
+
+## Why I built it
 
 A few years ago, I dreamed of building my own text-to-speech voice. The tools I found required me to write code or record long lists of specific sentences. I wanted to start with an ordinary audio recording and do the rest in a web interface.
 

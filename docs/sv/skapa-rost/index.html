@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="sv">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Träna en talsyntesröst från en WAV-fil | Festival Voice Builder</title>
+  <meta name="description" content="Gör en egen talsyntesröst av inspelat tal. Granska den svenska transkriptionen, jämför sex träningsmetoder och spara ny uppläsning som WAV i Windows.">
+  <link rel="canonical" href="https://adamrastrand1234.github.io/festival-voice-builder/sv/skapa-rost/">
+  <link rel="alternate" hreflang="en" href="https://adamrastrand1234.github.io/festival-voice-builder/voice-training/">
+  <link rel="alternate" hreflang="sv" href="https://adamrastrand1234.github.io/festival-voice-builder/sv/skapa-rost/">
+  <link rel="alternate" hreflang="x-default" href="https://adamrastrand1234.github.io/festival-voice-builder/voice-training/">
+  <link rel="sitemap" type="application/xml" href="../../sitemap.xml">
+  <link rel="icon" type="image/svg+xml" href="../../mark.svg">
+  <meta property="og:type" content="article">
+  <meta property="og:site_name" content="Festival Voice Builder">
+  <meta property="og:title" content="Träna en talsyntesröst från en WAV-fil | Festival Voice Builder">
+  <meta property="og:description" content="Gör en egen talsyntesröst av inspelat tal. Granska den svenska transkriptionen, jämför sex träningsmetoder och spara ny uppläsning som WAV i Windows.">
+  <meta property="og:url" content="https://adamrastrand1234.github.io/festival-voice-builder/sv/skapa-rost/">
+  <meta property="og:locale" content="sv_SE">
+  <meta property="og:locale:alternate" content="en_US">
+  <meta property="og:image" content="https://adamrastrand1234.github.io/festival-voice-builder/festival-voice-builder.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="Festival Voice Builder · Windows · TTS · NVDA">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="stylesheet" href="../../site.css">
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "TechArticle",
+        "headline": "Så tränar du en talsyntesröst från en WAV-fil",
+        "description": "Gör en egen talsyntesröst av inspelat tal. Granska den svenska transkriptionen, jämför sex träningsmetoder och spara ny uppläsning som WAV i Windows.",
+        "url": "https://adamrastrand1234.github.io/festival-voice-builder/sv/skapa-rost/",
+        "inLanguage": "sv",
+        "image": "https://adamrastrand1234.github.io/festival-voice-builder/festival-voice-builder.png",
+        "about": {
+          "@type": "SoftwareSourceCode",
+          "@id": "https://github.com/AdamRastrand1234/festival-voice-builder#source",
+          "name": "Festival Voice Builder",
+          "codeRepository": "https://github.com/AdamRastrand1234/festival-voice-builder"
+        },
+        "author": {
+          "@type": "Organization",
+          "name": "Festival Voice Builder contributors",
+          "url": "https://github.com/AdamRastrand1234/festival-voice-builder/graphs/contributors"
+        },
+        "datePublished": "2027-01-01",
+        "dateModified": "2027-01-01"
+      },
+      {
+        "@type": "BreadcrumbList",
+        "itemListElement": [
+          {
+            "@type": "ListItem",
+            "position": 1,
+            "name": "Festival Voice Builder",
+            "item": "https://adamrastrand1234.github.io/festival-voice-builder/sv/"
+          },
+          {
+            "@type": "ListItem",
+            "position": 2,
+            "name": "Träna en röst",
+            "item": "https://adamrastrand1234.github.io/festival-voice-builder/sv/skapa-rost/"
+          }
+        ]
+      }
+    ]
+  }
+  </script>
+</head>
+<body>
+  <a class="skip" href="#main">Gå till innehållet</a>
+  <header class="top layout">
+    <a class="brand" href="../../sv/"><img src="../../mark.svg" alt="" width="34" height="34">Festival Voice Builder</a>
+    <nav aria-label="Huvudmeny">
+      <a href="../../sv/#install">Installation</a>
+      <a href="./" aria-current="page">Träna en röst</a>
+      <a href="../../sv/nvda/">Röst i NVDA</a>
+      <a href="../../voice-training/" lang="en" hreflang="en">English</a>
+    </nav>
+  </header>
+  <main id="main" class="layout guide">
+    <nav class="crumbs" aria-label="Brödsmulor">
+      <a href="../../sv/">Festival Voice Builder</a> <span aria-hidden="true">/</span> <span aria-current="page">Träna en röst</span>
+    </nav>
+    <header class="guide-head">
+      <h1>Så tränar du en talsyntesröst från en WAV-fil</h1>
+      <p class="lead">Börja med en vanlig inspelning där en person talar. Festival Voice Builder delar upp talet i klipp, kopplar orden till språkljuden och tränar en röst som kan läsa upp nya meningar.</p>
+    </header>
+    <section>
+      <h2>1. Välj en inspelning</h2>
+      <p>Använd din egen röst eller tal som du har tillåtelse att använda. Välj gärna en inspelning med en enda talare som håller jämnt avstånd till mikrofonen. Varierade meningar och så lite bakgrundsmusik och rumseko som möjligt ger bättre förutsättningar.</p>
+      <p>En lång ljudfil går bra. Träningen kräver minst 15 användbara klipp med sammanlagt minst 15 olika språkljud. Ju mer varierat talet är, desto fler exempel får programmet att välja mellan.</p>
+      <ol>
+        <li><a href="../#install">Installera Festival Voice Builder</a> och starta programmet med <code>run.bat</code>.</li>
+        <li>Välj <strong lang="en">New Voice</strong>, ge projektet ett namn och välj <strong lang="en">Create Voice</strong>.</li>
+        <li>Lägg till ljud eller video under <strong lang="en">Training material</strong>. Du kan också <a href="#ljspeech">använda klipp med färdig text</a>.</li>
+      </ol>
+    </section>
+    <section id="transcript">
+      <h2>2. Kontrollera vad talaren säger</h2>
+      <p>Välj svenska under <strong lang="en">Preparation settings</strong> för en svensk inspelning. Spara med <strong lang="en">Save preparation settings</strong> och välj <strong lang="en">Prepare Transcript</strong>. Taligenkänningen använder Klang Pianissimo, som är tränad på svenska, oavsett vilket språk du väljer.</p>
+      <p>Öppna <strong lang="en">Voice Settings → Review Transcript</strong>. Lyssna på klippen och rätta texten så att den stämmer med det du hör. Om det står ”25” men talaren säger ”två fem”, skriv de två orden. Välj <strong lang="en">Save All</strong> när du är klar.</p>
+    </section>
+    <section id="methods">
+      <h2>3. Jämför träningsmetoderna</h2>
+      <p>Välj <strong lang="en">Build Voice</strong>, markera en eller flera metoder och välj <strong lang="en">Start Build</strong>. Börja gärna med att jämföra CLUNITS och Hybrid Unit Selection på samma inspelning. Båda använder talarens inspelade ljud.</p>
+      <dl>
+        <dt lang="en">CLUNITS / Cluster Unit Selection</dt>
+        <dd>Väljer hela språkljud. Ett beslutsträd föreslår lämpliga alternativ. Sökningen kan välja ett annat ljud om det passar bättre ihop med ljuden intill.</dd>
+        <dt lang="en">Multisyn Unit Selection</dt>
+        <dd>Använder difoner, alltså övergångar från mitten av ett språkljud till mitten av nästa.</dd>
+        <dt lang="en">Hybrid Unit Selection</dt>
+        <dd>Ett neuralnät förutsäger hur varje halva av ett språkljud ska låta. Sökningen ger företräde åt passande ljud som sades i följd i inspelningen.</dd>
+        <dt>Standard ClusterGen och Random Forest ClusterGen</dt>
+        <dd>Förutsäger talets egenskaper med beslutsträd eller en samling träd. Vocos omvandlar förutsägelserna till ljud.</dd>
+        <dt>HMM / HTS</dt>
+        <dd>En dold Markovmodell förutsäger längden på ljuden och deras akustiska egenskaper. Vocos skapar ljudvågen.</dd>
+      </dl>
+      <p>De tre första metoderna söker bland alla matchande ljudbitar i varje steg. En större inspelning kan därför ta längre tid att söka igenom.</p>
+    </section>
+    <section id="listen">
+      <h2>4. Prova en ny mening och spara en WAV-fil</h2>
+      <p>Markera de röster du vill jämföra i <strong lang="en">Type &amp; Talk</strong>. Skriv något som talaren aldrig sa i inspelningen och välj <strong lang="en">Synthesize</strong>.</p>
+      <blockquote>Gick tåget klockan sju eller var det halv åtta?</blockquote>
+      <p>Spela upp en version i taget. Lyssna efter plötsliga ändringar i tonhöjd och hur rytmen i frågan låter. Spara den uppläsning du föredrar med <strong lang="en">Download WAV</strong> eller <a href="../nvda/">aktivera rösten i NVDA</a>.</p>
+    </section>
+    <section id="ljspeech">
+      <h2>Har du redan ljudklipp med tillhörande text?</h2>
+      <p>Du kan importera en ZIP-fil i LJSpeech-format. Lägg en fil med namnet <code>metadata.csv</code> bredvid mappen <code>wavs</code>. På varje rad skriver du klippets unika namn utan filändelse, ett lodrätt streck och den upplästa texten.</p>
+      <pre><code>klipp001|Det första tåget går klockan sju.</code></pre>
+      <p>Raden hör ihop med <code>wavs/klipp001.wav</code>. Om en tredje kolumn med normaliserad text är ifylld används den. Du kan även spara en egen datamängd via <strong lang="en">Review Transcript → Export LJSpeech Dataset</strong>.</p>
+    </section>
+  </main>
+  <footer class="layout footer">
+    <a href="https://github.com/AdamRastrand1234/festival-voice-builder">Festival Voice Builder på GitHub</a>
+    <a href="https://github.com/AdamRastrand1234/festival-voice-builder/blob/main/LICENSE">MIT-licens</a>
+    <a href="../../voice-training/" lang="en" hreflang="en">English</a>
+  </footer>
+</body>
+</html>

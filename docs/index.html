@@ -3,32 +3,66 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Festival Voice Builder | Create a TTS voice from a recording</title>
-  <meta name="description" content="Create a custom text-to-speech voice from an audio recording on Windows. Train locally, export WAV speech, and use your own voice with the NVDA screen reader.">
+  <title>Festival Voice Builder | Custom text-to-speech for Windows</title>
+  <meta name="description" content="Build a text-to-speech voice from your recordings on Windows. Train locally with Festival and FestVox, export WAV files or use your own voice in NVDA.">
   <link rel="canonical" href="https://adamrastrand1234.github.io/festival-voice-builder/">
   <link rel="alternate" hreflang="en" href="https://adamrastrand1234.github.io/festival-voice-builder/">
   <link rel="alternate" hreflang="sv" href="https://adamrastrand1234.github.io/festival-voice-builder/sv/">
   <link rel="alternate" hreflang="x-default" href="https://adamrastrand1234.github.io/festival-voice-builder/">
-  <link rel="sitemap" type="application/xml" href="sitemap.xml">
+  <link rel="sitemap" type="application/xml" href="./sitemap.xml">
+  <link rel="icon" type="image/svg+xml" href="./mark.svg">
   <meta property="og:type" content="website">
-  <meta property="og:title" content="Festival Voice Builder | Create a TTS voice from a recording">
-  <meta property="og:description" content="Local, open-source voice training for Windows, with WAV export and NVDA screen reader support.">
+  <meta property="og:site_name" content="Festival Voice Builder">
+  <meta property="og:title" content="Festival Voice Builder | Custom text-to-speech for Windows">
+  <meta property="og:description" content="Build a text-to-speech voice from your recordings on Windows. Train locally with Festival and FestVox, export WAV files or use your own voice in NVDA.">
   <meta property="og:url" content="https://adamrastrand1234.github.io/festival-voice-builder/">
-  <link rel="stylesheet" href="site.css">
+  <meta property="og:locale" content="en_US">
+  <meta property="og:locale:alternate" content="sv_SE">
+  <meta property="og:image" content="https://adamrastrand1234.github.io/festival-voice-builder/festival-voice-builder.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="Festival Voice Builder · Windows · TTS · NVDA">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="stylesheet" href="./site.css">
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "WebPage",
+    "name": "Festival Voice Builder | Custom text-to-speech for Windows",
+    "url": "https://adamrastrand1234.github.io/festival-voice-builder/",
+    "inLanguage": "en",
+    "description": "Build a text-to-speech voice from your recordings on Windows. Train locally with Festival and FestVox, export WAV files or use your own voice in NVDA.",
+    "image": "https://adamrastrand1234.github.io/festival-voice-builder/festival-voice-builder.png",
+    "mainEntity": {
+      "@type": "SoftwareSourceCode",
+      "@id": "https://github.com/AdamRastrand1234/festival-voice-builder#source",
+      "name": "Festival Voice Builder",
+      "codeRepository": "https://github.com/AdamRastrand1234/festival-voice-builder",
+      "license": "https://github.com/AdamRastrand1234/festival-voice-builder/blob/main/LICENSE",
+      "programmingLanguage": [
+        "Python",
+        "JavaScript"
+      ],
+      "runtimePlatform": "Windows 10 and Windows 11"
+    }
+  }
+  </script>
 </head>
 <body>
   <a class="skip" href="#main">Skip to content</a>
   <header class="top layout">
-    <a class="brand" href="./">Festival Voice Builder</a>
+    <a class="brand" href="./"><img src="./mark.svg" alt="" width="34" height="34">Festival Voice Builder</a>
     <nav aria-label="Main navigation">
       <a href="#install">Installation</a>
+      <a href="voice-training/">Train a voice</a>
+      <a href="nvda/">NVDA setup</a>
       <a href="sv/" lang="sv" hreflang="sv">Svenska</a>
     </nav>
   </header>
   <main id="main">
     <section class="hero layout">
-      <h1>Create a text-to-speech voice from an audio recording</h1>
-      <p class="lead">Train a custom voice on Windows, type new text to hear it spoken, and export the speech as WAV. You can also use your voice with the NVDA screen reader.</p>
+      <h1>Create a text-to-speech voice from a recording</h1>
+      <p class="lead">Festival Voice Builder is a free, open-source Windows app. Train a voice on your PC, type new text and hear it read aloud. Save the speech as WAV or use the voice in the NVDA screen reader.</p>
       <div class="actions">
         <a class="button" href="#install">Install on Windows</a>
         <a href="https://github.com/AdamRastrand1234/festival-voice-builder">View source on GitHub</a>
@@ -36,35 +70,41 @@
     </section>
     <div class="layout grid">
       <section>
-        <h2>Make a voice from a WAV file</h2>
-        <p>Start a new voice in the local web interface and add a recording. Review the transcript, select a training method, then try your own text under <strong>Type &amp; Talk</strong>.</p>
+        <h2>Train a voice on your PC</h2>
+        <p>Start with a WAV, MP3 or video file. You can also import an LJSpeech dataset with a transcript for each clip. Review the text and train a voice in your browser without writing code.</p>
+        <a href="voice-training/">Train your first voice from a recording</a>
       </section>
       <section>
-        <h2>Use a custom voice in NVDA</h2>
-        <p>Install the included Festival Speech Synthesizer add-on in the portable copy of NVDA. Enable a trained variant in Voice Settings and select it in NVDA’s speech settings.</p>
+        <h2>Read with your own voice in NVDA</h2>
+        <p>The installation includes a portable copy of NVDA. The Festival Speech Synthesizer add-on lets you switch between your trained voices while reading documents or browsing the web.</p>
+        <a href="nvda/">Set up the NVDA speech synthesizer</a>
       </section>
       <section>
         <h2>Build Swedish text-to-speech voices</h2>
-        <p>Klang Pianissimo provides speech recognition and was trained for Swedish. You can correct names, numbers, and pronunciation-sensitive words before training.</p>
+        <p>The app uses Klang Pianissimo for speech recognition. It was trained for Swedish. You can correct names and numbers before training. Pronunciation settings cover 25 languages.</p>
+        <a href="sv/skapa-rost/" lang="sv" hreflang="sv">Läs guiden för svensk talsyntes</a>
       </section>
       <section>
-        <h2>Compare six Festival voice-building methods</h2>
-        <p>The app supports CLUNITS, Multisyn, Hybrid Unit Selection, Standard ClusterGen, Random Forest ClusterGen, and HMM / HTS. Compare the same text across trained variants.</p>
+        <h2>Compare six training methods</h2>
+        <p>Hear how Festival and FestVox handle the same sentence with CLUNITS, Multisyn, Hybrid Unit Selection, two ClusterGen variants or HMM / HTS.</p>
+        <a href="voice-training/#methods">Compare the training methods</a>
       </section>
     </div>
     <section class="install layout" id="install">
       <h2>Install Festival Voice Builder on Windows</h2>
-      <p>Use 64-bit Windows 11 or Windows 10 version 2004 or later. Allow at least 15 GB of free storage. The first setup needs an internet connection to download the runtime and models. Transcription, training, and speech generation then run locally.</p>
+      <p>Use 64-bit Windows 11 or Windows 10 version 2004 or later. Allow at least 15 GB of free storage for setup, plus space for recordings and voices. Setup needs an internet connection. Transcription, training and text to speech then work offline.</p>
       <ol>
-        <li><a href="https://github.com/AdamRastrand1234/festival-voice-builder/archive/refs/heads/main.zip">Download the Windows project ZIP</a> and extract the whole folder.</li>
-        <li>Run <code>install.bat</code> and wait for setup to finish.</li>
-        <li>Run <code>run.bat</code> and select <strong>New Voice</strong> in the browser.</li>
+        <li><a href="https://github.com/AdamRastrand1234/festival-voice-builder/archive/refs/heads/main.zip">Download Festival Voice Builder for Windows (ZIP)</a> and extract the entire folder to a local drive.</li>
+        <li>Run <code>install.bat</code>. If a download stops partway through, run it again to resume.</li>
+        <li>Run <code>run.bat</code> to open the local web interface. Select <strong>New Voice</strong> to add a recording.</li>
       </ol>
-      <p><a href="https://github.com/AdamRastrand1234/festival-voice-builder#readme">Read the full setup and training guide</a></p>
+      <p><a href="https://github.com/AdamRastrand1234/festival-voice-builder/blob/main/START-HERE.txt">Read the guide to setup, storage and moving the app</a></p>
     </section>
   </main>
   <footer class="layout footer">
-    <a href="https://github.com/AdamRastrand1234/festival-voice-builder/blob/main/LICENSE">MIT-licensed source code</a>
+    <a href="https://github.com/AdamRastrand1234/festival-voice-builder">Festival Voice Builder on GitHub</a>
+    <a href="https://github.com/AdamRastrand1234/festival-voice-builder/blob/main/LICENSE">MIT license</a>
+    <a href="sv/" lang="sv" hreflang="sv">Svenska</a>
   </footer>
 </body>
 </html>

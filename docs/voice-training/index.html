@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Train a TTS voice from a WAV file | Festival Voice Builder</title>
+  <meta name="description" content="Turn speech recordings or an LJSpeech dataset into a Windows TTS voice. Check the transcript, compare six training methods and export new speech as WAV.">
+  <link rel="canonical" href="https://adamrastrand1234.github.io/festival-voice-builder/voice-training/">
+  <link rel="alternate" hreflang="en" href="https://adamrastrand1234.github.io/festival-voice-builder/voice-training/">
+  <link rel="alternate" hreflang="sv" href="https://adamrastrand1234.github.io/festival-voice-builder/sv/skapa-rost/">
+  <link rel="alternate" hreflang="x-default" href="https://adamrastrand1234.github.io/festival-voice-builder/voice-training/">
+  <link rel="sitemap" type="application/xml" href="../sitemap.xml">
+  <link rel="icon" type="image/svg+xml" href="../mark.svg">
+  <meta property="og:type" content="article">
+  <meta property="og:site_name" content="Festival Voice Builder">
+  <meta property="og:title" content="Train a TTS voice from a WAV file | Festival Voice Builder">
+  <meta property="og:description" content="Turn speech recordings or an LJSpeech dataset into a Windows TTS voice. Check the transcript, compare six training methods and export new speech as WAV.">
+  <meta property="og:url" content="https://adamrastrand1234.github.io/festival-voice-builder/voice-training/">
+  <meta property="og:locale" content="en_US">
+  <meta property="og:locale:alternate" content="sv_SE">
+  <meta property="og:image" content="https://adamrastrand1234.github.io/festival-voice-builder/festival-voice-builder.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="Festival Voice Builder · Windows · TTS · NVDA">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="stylesheet" href="../site.css">
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "TechArticle",
+        "headline": "How to train a TTS voice from a WAV file",
+        "description": "Turn speech recordings or an LJSpeech dataset into a Windows TTS voice. Check the transcript, compare six training methods and export new speech as WAV.",
+        "url": "https://adamrastrand1234.github.io/festival-voice-builder/voice-training/",
+        "inLanguage": "en",
+        "image": "https://adamrastrand1234.github.io/festival-voice-builder/festival-voice-builder.png",
+        "about": {
+          "@type": "SoftwareSourceCode",
+          "@id": "https://github.com/AdamRastrand1234/festival-voice-builder#source",
+          "name": "Festival Voice Builder",
+          "codeRepository": "https://github.com/AdamRastrand1234/festival-voice-builder"
+        },
+        "author": {
+          "@type": "Organization",
+          "name": "Festival Voice Builder contributors",
+          "url": "https://github.com/AdamRastrand1234/festival-voice-builder/graphs/contributors"
+        },
+        "datePublished": "2027-01-01",
+        "dateModified": "2027-01-01"
+      },
+      {
+        "@type": "BreadcrumbList",
+        "itemListElement": [
+          {
+            "@type": "ListItem",
+            "position": 1,
+            "name": "Festival Voice Builder",
+            "item": "https://adamrastrand1234.github.io/festival-voice-builder/"
+          },
+          {
+            "@type": "ListItem",
+            "position": 2,
+            "name": "Train a voice",
+            "item": "https://adamrastrand1234.github.io/festival-voice-builder/voice-training/"
+          }
+        ]
+      }
+    ]
+  }
+  </script>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="top layout">
+    <a class="brand" href="../"><img src="../mark.svg" alt="" width="34" height="34">Festival Voice Builder</a>
+    <nav aria-label="Main navigation">
+      <a href="../#install">Installation</a>
+      <a href="./" aria-current="page">Train a voice</a>
+      <a href="../nvda/">NVDA setup</a>
+      <a href="../sv/skapa-rost/" lang="sv" hreflang="sv">Svenska</a>
+    </nav>
+  </header>
+  <main id="main" class="layout guide">
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="../">Festival Voice Builder</a> <span aria-hidden="true">/</span> <span aria-current="page">Train a voice</span>
+    </nav>
+    <header class="guide-head">
+      <h1>How to train a TTS voice from a WAV file</h1>
+      <p class="lead">Start with an ordinary recording of one speaker. Festival Voice Builder splits the audio into clips, matches the words to the sounds and trains a voice that can read new sentences.</p>
+    </header>
+    <section>
+      <h2>1. Choose a recording</h2>
+      <p>Use your own voice or a recording you have permission to use. Clear speech from one person at a steady distance from the microphone works well. Choose varied sentences with little background music or echo.</p>
+      <p>One long file is fine. Training needs at least 15 usable clips with 15 distinct speech sounds across them. More varied speech gives the engine more examples to choose from.</p>
+      <ol>
+        <li><a href="../#install">Install Festival Voice Builder</a> and open it with <code>run.bat</code>.</li>
+        <li>Select <strong>New Voice</strong>, name the project and select <strong>Create Voice</strong>.</li>
+        <li>Under <strong>Training material</strong>, add your audio or video. You can also <a href="#ljspeech">use clips with existing transcripts</a>.</li>
+      </ol>
+    </section>
+    <section id="transcript">
+      <h2>2. Check what the speaker said</h2>
+      <p>Under <strong>Preparation settings</strong>, choose the language of the recording and select <strong>Save preparation settings</strong>. Select <strong>Prepare Transcript</strong>. The app uses Klang Pianissimo, a speech recognition model trained for Swedish, for every language setting. Check other languages especially carefully.</p>
+      <p>Open <strong>Voice Settings → Review Transcript</strong>. Listen to each clip and edit the text to match the words you hear. If the screen shows “25” but the speaker says “two five”, enter those two words. Select <strong>Save All</strong> when you finish.</p>
+    </section>
+    <section id="methods">
+      <h2>3. Compare voice training methods</h2>
+      <p>Select <strong>Build Voice</strong>, choose one or more methods and select <strong>Start Build</strong>. For a first comparison, try CLUNITS and Hybrid Unit Selection on the same recording. Both reuse the speaker’s original audio.</p>
+      <dl>
+        <dt>CLUNITS / Cluster Unit Selection</dt>
+        <dd>Looks for whole speech sounds. A decision tree suggests likely matches. The search can choose another recording if it joins more naturally.</dd>
+        <dt>Multisyn Unit Selection</dt>
+        <dd>Uses diphones, the transition from the middle of one sound to the middle of the next.</dd>
+        <dt>Hybrid Unit Selection</dt>
+        <dd>A neural network predicts the sound of each half-phone. The search favors matching recordings that were spoken together.</dd>
+        <dt>Standard ClusterGen and Random Forest ClusterGen</dt>
+        <dd>Use decision trees or a collection of trees to predict speech features. Vocos turns those predictions into sound.</dd>
+        <dt>HMM / HTS</dt>
+        <dd>Uses a hidden Markov model to predict timing and acoustic features. Vocos produces the waveform.</dd>
+      </dl>
+      <p>The three unit selection methods consider every matching recording at each step. A larger inventory can make synthesis slower.</p>
+    </section>
+    <section id="listen">
+      <h2>4. Test a new sentence and save a WAV</h2>
+      <p>In <strong>Type &amp; Talk</strong>, select the variants to compare. Enter something the speaker never said in the recording and select <strong>Synthesize</strong>.</p>
+      <blockquote>Did the train leave at seven, or was it seven thirty?</blockquote>
+      <p>Play the versions in turn. Listen for changes in pitch between words and the rhythm of the question. Use <strong>Download WAV</strong> for the one you like, or <a href="../nvda/">enable the voice in NVDA</a>.</p>
+    </section>
+    <section id="ljspeech">
+      <h2>Already have an LJSpeech dataset?</h2>
+      <p>Upload a ZIP with one <code>metadata.csv</code> file and a <code>wavs</code> folder next to it. Each row uses a unique clip ID without the file extension, a vertical bar and the spoken text.</p>
+      <pre><code>clip001|The first train leaves at seven.</code></pre>
+      <p>That row needs <code>wavs/clip001.wav</code>. If you add a third field with normalized text, the app uses it when filled in. You can also save a dataset from <strong>Review Transcript → Export LJSpeech Dataset</strong>.</p>
+    </section>
+  </main>
+  <footer class="layout footer">
+    <a href="https://github.com/AdamRastrand1234/festival-voice-builder">Festival Voice Builder on GitHub</a>
+    <a href="https://github.com/AdamRastrand1234/festival-voice-builder/blob/main/LICENSE">MIT license</a>
+    <a href="../sv/skapa-rost/" lang="sv" hreflang="sv">Svenska</a>
+  </footer>
+</body>
+</html>

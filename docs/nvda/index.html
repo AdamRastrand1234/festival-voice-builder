@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Use your own voice in NVDA | Festival Speech Synthesizer</title>
+  <meta name="description" content="Set up the Festival Speech Synthesizer add-on for NVDA on Windows. Use a custom voice offline, switch variants and troubleshoot missing voices.">
+  <link rel="canonical" href="https://adamrastrand1234.github.io/festival-voice-builder/nvda/">
+  <link rel="alternate" hreflang="en" href="https://adamrastrand1234.github.io/festival-voice-builder/nvda/">
+  <link rel="alternate" hreflang="sv" href="https://adamrastrand1234.github.io/festival-voice-builder/sv/nvda/">
+  <link rel="alternate" hreflang="x-default" href="https://adamrastrand1234.github.io/festival-voice-builder/nvda/">
+  <link rel="sitemap" type="application/xml" href="../sitemap.xml">
+  <link rel="icon" type="image/svg+xml" href="../mark.svg">
+  <meta property="og:type" content="article">
+  <meta property="og:site_name" content="Festival Voice Builder">
+  <meta property="og:title" content="Use your own voice in NVDA | Festival Speech Synthesizer">
+  <meta property="og:description" content="Set up the Festival Speech Synthesizer add-on for NVDA on Windows. Use a custom voice offline, switch variants and troubleshoot missing voices.">
+  <meta property="og:url" content="https://adamrastrand1234.github.io/festival-voice-builder/nvda/">
+  <meta property="og:locale" content="en_US">
+  <meta property="og:locale:alternate" content="sv_SE">
+  <meta property="og:image" content="https://adamrastrand1234.github.io/festival-voice-builder/festival-voice-builder.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="Festival Voice Builder · Windows · TTS · NVDA">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="stylesheet" href="../site.css">
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "TechArticle",
+        "headline": "Use your own voice in the NVDA screen reader",
+        "description": "Set up the Festival Speech Synthesizer add-on for NVDA on Windows. Use a custom voice offline, switch variants and troubleshoot missing voices.",
+        "url": "https://adamrastrand1234.github.io/festival-voice-builder/nvda/",
+        "inLanguage": "en",
+        "image": "https://adamrastrand1234.github.io/festival-voice-builder/festival-voice-builder.png",
+        "about": {
+          "@type": "SoftwareSourceCode",
+          "@id": "https://github.com/AdamRastrand1234/festival-voice-builder#source",
+          "name": "Festival Voice Builder",
+          "codeRepository": "https://github.com/AdamRastrand1234/festival-voice-builder"
+        },
+        "author": {
+          "@type": "Organization",
+          "name": "Festival Voice Builder contributors",
+          "url": "https://github.com/AdamRastrand1234/festival-voice-builder/graphs/contributors"
+        },
+        "datePublished": "2027-01-01",
+        "dateModified": "2027-01-01"
+      },
+      {
+        "@type": "BreadcrumbList",
+        "itemListElement": [
+          {
+            "@type": "ListItem",
+            "position": 1,
+            "name": "Festival Voice Builder",
+            "item": "https://adamrastrand1234.github.io/festival-voice-builder/"
+          },
+          {
+            "@type": "ListItem",
+            "position": 2,
+            "name": "NVDA setup",
+            "item": "https://adamrastrand1234.github.io/festival-voice-builder/nvda/"
+          }
+        ]
+      }
+    ]
+  }
+  </script>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="top layout">
+    <a class="brand" href="../"><img src="../mark.svg" alt="" width="34" height="34">Festival Voice Builder</a>
+    <nav aria-label="Main navigation">
+      <a href="../#install">Installation</a>
+      <a href="../voice-training/">Train a voice</a>
+      <a href="./" aria-current="page">NVDA setup</a>
+      <a href="../sv/nvda/" lang="sv" hreflang="sv">Svenska</a>
+    </nav>
+  </header>
+  <main id="main" class="layout guide">
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <a href="../">Festival Voice Builder</a> <span aria-hidden="true">/</span> <span aria-current="page">NVDA setup</span>
+    </nav>
+    <header class="guide-head">
+      <h1>Use your own voice in the NVDA screen reader</h1>
+      <p class="lead">The Festival Speech Synthesizer add-on lets NVDA read with the voices you train in Festival Voice Builder. This guide uses the portable copy of NVDA included with the Windows app.</p>
+    </header>
+    <section>
+      <h2>1. Enable a trained voice</h2>
+      <p>Start Festival Voice Builder with <code>run.bat</code>. If this is your first project, <a href="../voice-training/">train a voice from a recording</a> and try a sentence in <strong>Type &amp; Talk</strong>.</p>
+      <ol>
+        <li>Choose your project and open <strong>Voice Settings → Manage Variants</strong>.</li>
+        <li>Find the method you want and check that its status is <strong>ready</strong>.</li>
+        <li>Use its <strong>Enable</strong> button for NVDA, or select <strong>Enable All Ready Variants in NVDA</strong> to compare methods in the screen reader.</li>
+      </ol>
+      <p>For <strong>Needs listening review</strong>, open <strong>Check intelligibility</strong>. Play the recording and compare it with the expected sentence. Only confirm it if you can understand the speech.</p>
+    </section>
+    <section>
+      <h2>2. Install the NVDA add-on</h2>
+      <p>The portable copy has its own settings. Starting it on the same desktop takes over from your running NVDA session.</p>
+      <ol>
+        <li>Run <code>run-nvda.bat</code> in the Festival Voice Builder folder.</li>
+        <li>Open the NVDA Add-on Store and choose <strong>Install from external source</strong>.</li>
+        <li>Select <code>FestivalSpeechSynthesizer.nvda-addon</code> in the app folder. You can also download that file from <strong>Manage Variants</strong>.</li>
+        <li>Follow NVDA’s installation prompts and restart NVDA if prompted.</li>
+      </ol>
+    </section>
+    <section>
+      <h2>3. Choose Festival Speech Synthesizer</h2>
+      <p>In NVDA’s speech settings, change the synthesizer to <strong>Festival Speech Synthesizer</strong>.</p>
+      <dl>
+        <dt>Voice</dt><dd>Select the project name you entered in Festival Voice Builder.</dd>
+        <dt>Variant</dt><dd>Choose an enabled method such as Hybrid Unit Selection or CLUNITS.</dd>
+        <dt>Rate, Pitch and Volume</dt><dd>Adjust how the voice reads. These controls are also available in the Synth Settings Ring.</dd>
+      </dl>
+      <p>Try reading a paragraph and switching variants while keeping the rate and pitch the same. After setup the add-on can start the local speech service with the browser closed.</p>
+    </section>
+    <section>
+      <h2>Why is my voice missing in NVDA?</h2>
+      <p><strong>Festival is missing from the synthesizer list.</strong> Check that you installed the add-on in the copy of NVDA you are using. The driver also needs at least one ready voice enabled for NVDA.</p>
+      <p><strong>The project appears but the method is missing.</strong> Enable that specific variant in <strong>Manage Variants</strong>. Use <strong>Variant</strong> in NVDA to find it under the project.</p>
+      <p><strong>The first sentence takes longer to play.</strong> The first request can start the local engine and load the voice. Test the next sentence with the same variant selected.</p>
+    </section>
+  </main>
+  <footer class="layout footer">
+    <a href="https://github.com/AdamRastrand1234/festival-voice-builder">Festival Voice Builder on GitHub</a>
+    <a href="https://github.com/AdamRastrand1234/festival-voice-builder/blob/main/LICENSE">MIT license</a>
+    <a href="../sv/nvda/" lang="sv" hreflang="sv">Svenska</a>
+  </footer>
+</body>
+</html>

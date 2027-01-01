@@ -8,8 +8,9 @@
 }
 
 * { box-sizing: border-box; }
-body { margin: 0; background: var(--paper); color: var(--ink); }
+body { overflow-wrap: anywhere; margin: 0; background: var(--paper); color: var(--ink); }
 a { color: var(--accent); text-underline-offset: .2em; }
+[id] { scroll-margin-top: 1.5rem; }
 a:hover { text-decoration-thickness: .14em; }
 :focus-visible { outline: 3px solid #7d4117; outline-offset: 4px; }
 .layout { width: min(100% - 3rem, 66rem); margin-inline: auto; }
@@ -17,10 +18,11 @@ a:hover { text-decoration-thickness: .14em; }
 .skip:not(:focus) { clip-path: inset(50%); }
 .top, .actions, nav { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem 1.5rem; }
 .top { justify-content: space-between; padding-block: 1.35rem; border-bottom: 1px solid var(--line); }
-.brand { color: var(--ink); font-weight: 750; text-decoration: none; }
-.hero { padding-block: clamp(2.75rem, 7vw, 6rem); }
+nav [aria-current="page"] { color: var(--ink); font-weight: 700; text-decoration: none; }
+.brand { display: inline-flex; gap: .65rem; align-items: center; color: var(--ink); font-weight: 750; text-decoration: none; }
+.hero { padding-block: clamp(2.5rem, 5vw, 4rem); }
 h1, h2 { margin: 0; font-family: Georgia, serif; line-height: 1.15; }
-h1 { max-width: 17ch; font-size: clamp(2.5rem, 1.2rem + 4.7vw, 5.4rem); letter-spacing: -.045em; }
+h1 { max-width: 22ch; text-wrap: balance; font-size: clamp(2.15rem, 1rem + 4.5vw, 4.65rem); letter-spacing: -.045em; }
 h2 { font-size: clamp(1.35rem, 1rem + 1vw, 1.95rem); }
 p { max-width: 65ch; }
 .lead { font-size: clamp(1.12rem, 1rem + .65vw, 1.45rem); max-width: 50ch; }
@@ -31,4 +33,31 @@ p { max-width: 65ch; }
 .grid section { padding-top: 1.35rem; border-top: 1px solid var(--line); }
 .install { padding-block: 2rem; margin-block: 2.5rem; border-block: 1px solid var(--line); }
 .install li { margin-block: .4rem; }
-.footer { padding-bottom: 2rem; }
+.footer { display: flex; flex-wrap: wrap; gap: .65rem 1.75rem; padding-bottom: 2rem; }
+.guide { max-width: 46rem; margin-block: 2rem 3.5rem; }
+.crumbs { gap: .4rem .75rem; font-size: .95rem; }
+.guide h1 { font-size: clamp(2.1rem, 1rem + 4vw, 3.8rem); max-width: 25ch; }
+.guide-head { margin: 2rem 0; }
+.guide section { padding-top: 2rem; margin-top: 2rem; border-top: 1px solid var(--line); }
+.guide p { max-width: none; }
+.guide ol { padding-left: 1.6rem; }
+.guide li { margin-block: .65rem; padding-left: .3rem; }
+.guide li::marker { font-weight: 700; color: var(--accent); }
+.guide dt { margin-top: 1rem; font-weight: 700; }
+.guide dd { margin: 0; }
+.guide blockquote, .guide pre {
+  background: #e6ece2;
+  margin: 1.3rem 0;
+  padding: 1rem 1.25rem;
+  border-left: .25rem solid var(--accent);
+}
+.guide blockquote { font: italic 1.35rem/1.5 Georgia, serif; }
+.guide pre { white-space: pre-wrap; }
+.guide + .footer { padding-top: 1.5rem; border-top: 1px solid var(--line); }
+@media (max-width: 36rem) {
+  .layout { width: calc(100% - 2rem); }
+  .top nav { gap: .6rem 1rem; }
+  .top nav a { padding-block: .25rem; }
+  .install ol { padding-left: 1.5rem; }
+  .hero h1, .guide h1 { hyphens: auto; }
+}

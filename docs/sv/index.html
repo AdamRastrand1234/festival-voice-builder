@@ -3,68 +3,108 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Festival Voice Builder | Skapa en egen röst för talsyntes och NVDA</title>
-  <meta name="description" content="Skapa en egen talsyntesröst från en ljudinspelning på Windows. Träna lokalt, exportera tal som WAV och använd rösten i skärmläsaren NVDA.">
+  <title>Festival Voice Builder | Svensk talsyntes med egen röst</title>
+  <meta name="description" content="Skapa en egen röst för svensk talsyntes från en ljudfil i Windows. Träna gratis på din dator, spara uppläsningen som WAV eller använd rösten i NVDA.">
   <link rel="canonical" href="https://adamrastrand1234.github.io/festival-voice-builder/sv/">
   <link rel="alternate" hreflang="en" href="https://adamrastrand1234.github.io/festival-voice-builder/">
   <link rel="alternate" hreflang="sv" href="https://adamrastrand1234.github.io/festival-voice-builder/sv/">
   <link rel="alternate" hreflang="x-default" href="https://adamrastrand1234.github.io/festival-voice-builder/">
   <link rel="sitemap" type="application/xml" href="../sitemap.xml">
+  <link rel="icon" type="image/svg+xml" href="../mark.svg">
   <meta property="og:type" content="website">
-  <meta property="og:title" content="Festival Voice Builder | Skapa en egen röst för talsyntes och NVDA">
-  <meta property="og:description" content="Träna en egen talsyntesröst lokalt på Windows och använd den i NVDA eller exportera tal som WAV.">
+  <meta property="og:site_name" content="Festival Voice Builder">
+  <meta property="og:title" content="Festival Voice Builder | Svensk talsyntes med egen röst">
+  <meta property="og:description" content="Skapa en egen röst för svensk talsyntes från en ljudfil i Windows. Träna gratis på din dator, spara uppläsningen som WAV eller använd rösten i NVDA.">
   <meta property="og:url" content="https://adamrastrand1234.github.io/festival-voice-builder/sv/">
+  <meta property="og:locale" content="sv_SE">
+  <meta property="og:locale:alternate" content="en_US">
+  <meta property="og:image" content="https://adamrastrand1234.github.io/festival-voice-builder/festival-voice-builder.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="Festival Voice Builder · Windows · TTS · NVDA">
+  <meta name="twitter:card" content="summary_large_image">
   <link rel="stylesheet" href="../site.css">
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "WebPage",
+    "name": "Festival Voice Builder | Svensk talsyntes med egen röst",
+    "url": "https://adamrastrand1234.github.io/festival-voice-builder/sv/",
+    "inLanguage": "sv",
+    "description": "Skapa en egen röst för svensk talsyntes från en ljudfil i Windows. Träna gratis på din dator, spara uppläsningen som WAV eller använd rösten i NVDA.",
+    "image": "https://adamrastrand1234.github.io/festival-voice-builder/festival-voice-builder.png",
+    "mainEntity": {
+      "@type": "SoftwareSourceCode",
+      "@id": "https://github.com/AdamRastrand1234/festival-voice-builder#source",
+      "name": "Festival Voice Builder",
+      "codeRepository": "https://github.com/AdamRastrand1234/festival-voice-builder",
+      "license": "https://github.com/AdamRastrand1234/festival-voice-builder/blob/main/LICENSE",
+      "programmingLanguage": [
+        "Python",
+        "JavaScript"
+      ],
+      "runtimePlatform": "Windows 10 and Windows 11"
+    }
+  }
+  </script>
 </head>
 <body>
-  <a class="skip" href="#main">Hoppa till innehållet</a>
+  <a class="skip" href="#main">Gå till innehållet</a>
   <header class="top layout">
-    <a class="brand" href="./">Festival Voice Builder</a>
+    <a class="brand" href="./"><img src="../mark.svg" alt="" width="34" height="34">Festival Voice Builder</a>
     <nav aria-label="Huvudmeny">
       <a href="#install">Installation</a>
+      <a href="skapa-rost/">Träna en röst</a>
+      <a href="nvda/">Röst i NVDA</a>
       <a href="../" lang="en" hreflang="en">English</a>
     </nav>
   </header>
   <main id="main">
     <section class="hero layout">
-      <h1>Skapa en egen talsyntesröst från en ljudinspelning</h1>
-      <p class="lead">Träna en röst på din Windows-dator och skriv ny text som rösten läser upp. Spara talet som WAV eller använd rösten i skärmläsaren NVDA.</p>
+      <h1>Skapa svensk talsyntes med din egen röst</h1>
+      <p class="lead">Med Festival Voice Builder kan du träna en röst från en inspelning och låta den läsa upp ny text. Spara talet som WAV eller använd rösten i skärmläsaren NVDA. Programmet är gratis och har öppen källkod.</p>
       <div class="actions">
-        <a class="button" href="#install">Installera på Windows</a>
+        <a class="button" href="#install">Installera i Windows</a>
         <a href="https://github.com/AdamRastrand1234/festival-voice-builder">Se källkoden på GitHub</a>
       </div>
     </section>
     <div class="layout grid">
       <section>
-        <h2>Bygg en röst från en WAV-fil</h2>
-        <p>Skapa ett röstprojekt i det lokala webbgränssnittet och lägg till en inspelning. Granska transkriptionen, välj en träningsmetod och prova egen text under <strong lang="en">Type &amp; Talk</strong>.</p>
+        <h2>Från ljudfil till uppläst text</h2>
+        <p>Börja med en WAV-fil, en MP3-fil eller en video. Du kan också importera en LJSpeech-datamängd med text för varje ljudklipp. Allt görs i webbläsaren på din dator.</p>
+        <a href="skapa-rost/">Träna en röst från en inspelning</a>
       </section>
       <section>
         <h2>Använd din egen röst i NVDA</h2>
-        <p>Installera det medföljande tillägget Festival Speech Synthesizer i den portabla versionen av NVDA. Aktivera en tränad variant i röstinställningarna och välj den i NVDA.</p>
+        <p>En portabel kopia av NVDA ingår. Med tillägget Festival Speech Synthesizer kan du växla mellan dina tränade röster när du läser dokument eller surfar på webben.</p>
+        <a href="nvda/">Installera tillägget och välj röst i NVDA</a>
       </section>
       <section>
-        <h2>Träna en svensk talsyntesröst</h2>
-        <p>Talet transkriberas med Klang Pianissimo, som är tränad för svenska. Du kan rätta namn, siffror och andra svårtolkade ord innan du bygger rösten.</p>
+        <h2>Taligenkänning på svenska</h2>
+        <p>Klang Pianissimo är tränad på svenska och skriver ut det som sägs i inspelningen. Du kan rätta namn och siffror innan rösten tränas. Programmet har uttalsinställningar för 25 språk.</p>
+        <a href="skapa-rost/#transcript">Granska och rätta en transkription</a>
       </section>
       <section>
         <h2>Jämför sex träningsmetoder</h2>
-        <p>Festival Voice Builder stöder CLUNITS, Multisyn, Hybrid Unit Selection, Standard ClusterGen, Random Forest ClusterGen och HMM / HTS. Du kan lyssna på samma text med flera varianter.</p>
+        <p>Hör hur samma mening låter med CLUNITS, Multisyn, Hybrid Unit Selection, två varianter av ClusterGen och HMM / HTS. Programmet använder Festival och FestVox.</p>
+        <a href="skapa-rost/#methods">Jämför metoderna för talsyntes</a>
       </section>
     </div>
     <section class="install layout" id="install">
-      <h2>Installera Festival Voice Builder på Windows</h2>
-      <p>Programmet är gratis och har öppen källkod. Det är avsett för 64-bitars Windows 11 och Windows 10 version 2004 eller senare. Räkna med minst 15 GB ledigt lagringsutrymme. Första installationen behöver internet för att hämta komponenter och modeller. Därefter körs taligenkänning, röstträning och talsyntes lokalt.</p>
+      <h2>Installera Festival Voice Builder i Windows</h2>
+      <p>Du behöver 64-bitars Windows 11 eller Windows 10 version 2004 eller senare. Räkna med minst 15 GB ledigt utrymme för installationen och extra plats för ljudfiler och röster. Installationen kräver internet. Därefter fungerar taligenkänning, träning och talsyntes utan uppkoppling.</p>
       <ol>
-        <li><a href="https://github.com/AdamRastrand1234/festival-voice-builder/archive/refs/heads/main.zip">Ladda ner ZIP-filen för Windows</a> och packa upp hela mappen.</li>
-        <li>Kör <code>install.bat</code> och vänta tills installationen är klar.</li>
-        <li>Kör <code>run.bat</code> och välj <strong lang="en">New Voice</strong> i webbläsaren.</li>
+        <li><a href="https://github.com/AdamRastrand1234/festival-voice-builder/archive/refs/heads/main.zip">Ladda ner Festival Voice Builder för Windows (ZIP)</a> och packa upp hela mappen på en lokal enhet.</li>
+        <li>Kör <code>install.bat</code>. Om en nedladdning avbryts kan du köra filen igen för att fortsätta.</li>
+        <li>Kör <code>run.bat</code> för att öppna det lokala webbgränssnittet. Välj <strong lang="en">New Voice</strong> för att lägga till en inspelning.</li>
       </ol>
-      <p><a href="https://github.com/AdamRastrand1234/festival-voice-builder#readme">Läs hela installations- och träningsguiden på engelska</a></p>
+      <p><a href="https://github.com/AdamRastrand1234/festival-voice-builder/blob/main/START-HERE.txt" hreflang="en">Läs om installation, lagring och flytt av programmet (på engelska)</a></p>
     </section>
   </main>
   <footer class="layout footer">
-    <a href="https://github.com/AdamRastrand1234/festival-voice-builder/blob/main/LICENSE">Källkod med MIT-licens</a>
+    <a href="https://github.com/AdamRastrand1234/festival-voice-builder">Festival Voice Builder på GitHub</a>
+    <a href="https://github.com/AdamRastrand1234/festival-voice-builder/blob/main/LICENSE">MIT-licens</a>
+    <a href="../" lang="en" hreflang="en">English</a>
   </footer>
 </body>
 </html>

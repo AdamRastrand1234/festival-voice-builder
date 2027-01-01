@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="sv">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Använd en egen röst i NVDA | Festival Speech Synthesizer</title>
+  <meta name="description" content="Installera tillägget Festival Speech Synthesizer i portabla NVDA. Aktivera en svensk röst, byt röstvariant och hitta röster som saknas i listan.">
+  <link rel="canonical" href="https://adamrastrand1234.github.io/festival-voice-builder/sv/nvda/">
+  <link rel="alternate" hreflang="en" href="https://adamrastrand1234.github.io/festival-voice-builder/nvda/">
+  <link rel="alternate" hreflang="sv" href="https://adamrastrand1234.github.io/festival-voice-builder/sv/nvda/">
+  <link rel="alternate" hreflang="x-default" href="https://adamrastrand1234.github.io/festival-voice-builder/nvda/">
+  <link rel="sitemap" type="application/xml" href="../../sitemap.xml">
+  <link rel="icon" type="image/svg+xml" href="../../mark.svg">
+  <meta property="og:type" content="article">
+  <meta property="og:site_name" content="Festival Voice Builder">
+  <meta property="og:title" content="Använd en egen röst i NVDA | Festival Speech Synthesizer">
+  <meta property="og:description" content="Installera tillägget Festival Speech Synthesizer i portabla NVDA. Aktivera en svensk röst, byt röstvariant och hitta röster som saknas i listan.">
+  <meta property="og:url" content="https://adamrastrand1234.github.io/festival-voice-builder/sv/nvda/">
+  <meta property="og:locale" content="sv_SE">
+  <meta property="og:locale:alternate" content="en_US">
+  <meta property="og:image" content="https://adamrastrand1234.github.io/festival-voice-builder/festival-voice-builder.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="Festival Voice Builder · Windows · TTS · NVDA">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="stylesheet" href="../../site.css">
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "TechArticle",
+        "headline": "Så använder du din egen röst i NVDA",
+        "description": "Installera tillägget Festival Speech Synthesizer i portabla NVDA. Aktivera en svensk röst, byt röstvariant och hitta röster som saknas i listan.",
+        "url": "https://adamrastrand1234.github.io/festival-voice-builder/sv/nvda/",
+        "inLanguage": "sv",
+        "image": "https://adamrastrand1234.github.io/festival-voice-builder/festival-voice-builder.png",
+        "about": {
+          "@type": "SoftwareSourceCode",
+          "@id": "https://github.com/AdamRastrand1234/festival-voice-builder#source",
+          "name": "Festival Voice Builder",
+          "codeRepository": "https://github.com/AdamRastrand1234/festival-voice-builder"
+        },
+        "author": {
+          "@type": "Organization",
+          "name": "Festival Voice Builder contributors",
+          "url": "https://github.com/AdamRastrand1234/festival-voice-builder/graphs/contributors"
+        },
+        "datePublished": "2027-01-01",
+        "dateModified": "2027-01-01"
+      },
+      {
+        "@type": "BreadcrumbList",
+        "itemListElement": [
+          {
+            "@type": "ListItem",
+            "position": 1,
+            "name": "Festival Voice Builder",
+            "item": "https://adamrastrand1234.github.io/festival-voice-builder/sv/"
+          },
+          {
+            "@type": "ListItem",
+            "position": 2,
+            "name": "Röst i NVDA",
+            "item": "https://adamrastrand1234.github.io/festival-voice-builder/sv/nvda/"
+          }
+        ]
+      }
+    ]
+  }
+  </script>
+</head>
+<body>
+  <a class="skip" href="#main">Gå till innehållet</a>
+  <header class="top layout">
+    <a class="brand" href="../../sv/"><img src="../../mark.svg" alt="" width="34" height="34">Festival Voice Builder</a>
+    <nav aria-label="Huvudmeny">
+      <a href="../../sv/#install">Installation</a>
+      <a href="../../sv/skapa-rost/">Träna en röst</a>
+      <a href="./" aria-current="page">Röst i NVDA</a>
+      <a href="../../nvda/" lang="en" hreflang="en">English</a>
+    </nav>
+  </header>
+  <main id="main" class="layout guide">
+    <nav class="crumbs" aria-label="Brödsmulor">
+      <a href="../../sv/">Festival Voice Builder</a> <span aria-hidden="true">/</span> <span aria-current="page">Röst i NVDA</span>
+    </nav>
+    <header class="guide-head">
+      <h1>Så använder du din egen röst i NVDA</h1>
+      <p class="lead">Med tillägget Festival Speech Synthesizer kan skärmläsaren NVDA läsa upp text med en röst du har tränat i Festival Voice Builder. Guiden gäller den portabla kopian av NVDA som följer med programmet för Windows.</p>
+    </header>
+    <section>
+      <h2>1. Aktivera en tränad röst</h2>
+      <p>Starta Festival Voice Builder med <code>run.bat</code>. Om du saknar en färdig röst kan du <a href="../skapa-rost/">träna en röst från en inspelning</a> och prova en mening i <strong lang="en">Type &amp; Talk</strong>.</p>
+      <ol>
+        <li>Välj ditt projekt och öppna <strong lang="en">Voice Settings → Manage Variants</strong>.</li>
+        <li>Leta reda på metoden du vill använda och kontrollera att den har statusen <strong lang="en">ready</strong>.</li>
+        <li>Aktivera varianten med knappen som börjar med <strong lang="en">Enable</strong>. Välj <strong lang="en">Enable All Ready Variants in NVDA</strong> om du vill jämföra alla färdiga varianter i skärmläsaren.</li>
+      </ol>
+      <p>Om det står <strong lang="en">Needs listening review</strong> öppnar du <strong lang="en">Check intelligibility</strong>. Lyssna på ljudprovet och jämför med den förväntade meningen. Bekräfta bara om talet går att förstå.</p>
+    </section>
+    <section>
+      <h2>2. Installera tillägget i portabla NVDA</h2>
+      <p>Den portabla kopian har egna inställningar. När du startar den på samma skrivbord tar den över från den NVDA-session som redan körs.</p>
+      <ol>
+        <li>Kör <code>run-nvda.bat</code> i mappen för Festival Voice Builder.</li>
+        <li>Öppna tilläggsbutiken i NVDA och välj att installera från en extern källa.</li>
+        <li>Välj <code>FestivalSpeechSynthesizer.nvda-addon</code> i programmappen. Du kan även hämta filen under <strong lang="en">Manage Variants</strong>.</li>
+        <li>Följ anvisningarna i NVDA och starta om skärmläsaren om du blir ombedd att göra det.</li>
+      </ol>
+    </section>
+    <section>
+      <h2>3. Välj Festival Speech Synthesizer</h2>
+      <p>Öppna talinställningarna i NVDA och byt talsyntes till <strong lang="en">Festival Speech Synthesizer</strong>.</p>
+      <dl>
+        <dt>Röst</dt><dd>Välj namnet på projektet i Festival Voice Builder.</dd>
+        <dt>Variant</dt><dd>Välj en aktiverad metod, till exempel Hybrid Unit Selection eller CLUNITS.</dd>
+        <dt>Hastighet, tonhöjd och volym</dt><dd>Justera hur rösten läser. Du kan även ändra dessa värden med NVDA:s ring för talsyntesinställningar.</dd>
+      </dl>
+      <p>Läs ett stycke och byt variant med samma hastighet och tonhöjd. Efter installationen kan tillägget starta den lokala talsyntesen även när webbläsaren är stängd.</p>
+    </section>
+    <section>
+      <h2>Varför saknas min röst i NVDA?</h2>
+      <p><strong>Festival saknas i listan över talsynteser.</strong> Kontrollera att tillägget är installerat i den kopia av NVDA som du använder. Minst en färdig röst måste också vara aktiverad för NVDA.</p>
+      <p><strong>Projektet syns men metoden saknas.</strong> Aktivera just den varianten i <strong lang="en">Manage Variants</strong>. Välj sedan projektet i NVDA och leta under Variant.</p>
+      <p><strong>Första meningen dröjer.</strong> Vid första uppläsningen kan programmet behöva starta talmotorn och läsa in rösten. Prova nästa mening med samma variant.</p>
+    </section>
+  </main>
+  <footer class="layout footer">
+    <a href="https://github.com/AdamRastrand1234/festival-voice-builder">Festival Voice Builder på GitHub</a>
+    <a href="https://github.com/AdamRastrand1234/festival-voice-builder/blob/main/LICENSE">MIT-licens</a>
+    <a href="../../nvda/" lang="en" hreflang="en">English</a>
+  </footer>
+</body>
+</html>
